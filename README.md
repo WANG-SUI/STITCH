@@ -10,6 +10,10 @@
 
 </div>
 
+**Code is now publicly available.** The STITCH software package and tutorial notebooks are available in this repository under the MIT license.
+
+[Source code](stitch_core/) · [Installation](#installation) · [Tutorials](#start-here) · [Executed S36.5 notebook](demo/mouse_brain_3d/mouse_brain_s36_5_reconstruction.ipynb)
+
 ---
 
 <p align="center">
@@ -22,7 +26,7 @@ The 3D examples use SAGA to encode expression, StructureFlow to generate coordin
 
 ## Start here
 
-The repository's `demo/` directory contains seven basic tutorials for GitHub.
+The `demo/` directory contains seven tutorials. Start with the completed S36.5 notebook to inspect the full workflow and its saved results.
 Download or clone the repository to use them; pip installs only `stitch_core`.
 
 | Dataset/task | Notebook | Validation status |
@@ -53,7 +57,7 @@ expect prepared AnnData files with the configured expression features, slice
 labels and coordinate fields. The Xenium tutorial can prepare raw inputs or use
 prepared data and can load a density checkpoint or explicitly train one.
 These are usage tutorials; they are not a complete reproduction bundle for every
-manuscript figure and supplementary experiment. This is an Alpha development package.
+manuscript figure and supplementary experiment. The current software version is 0.0.1 (alpha); tutorial validation status is listed in the table above.
 
 ## User interfaces
 
