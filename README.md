@@ -10,13 +10,30 @@
 
 </div>
 
-[Installation](#installation) · [Tutorials](#tutorials) · [Data](#data-availability) · [Paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
+[Highlights](#highlights) · [Method](#how-stitch-works) · [Installation](#installation) · [Tutorials](#tutorials) · [Data](#data-availability) · [Paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
 
-STITCH reconstructs virtual spatial transcriptomics sections and repairs missing tissue regions using internal learning and flow matching. It models spatial coordinates and gene expression separately to support 3D atlas reconstruction and 2D tissue repair.
+**From sparse tissue sections to continuous spatial transcriptomic atlases.** STITCH learns spatial and transcriptomic patterns from the observed tissue itself to generate virtual sections and repair missing regions. Its decoupled architecture combines internal learning with flow matching, enabling reconstruction without external reference atlases or matched histological images.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/WANG-SUI/STITCH/main/figure/Fig1.png" width="800" alt="STITCH framework: biological inputs, reconstruction workflow, and applications">
 </p>
+
+## Highlights
+
+- **Atlas-scale reconstruction on a single GPU.** In our MERFISH mouse-brain study, STITCH expanded 54 observed sections containing 1.06 million cells into a continuous atlas of **571 sections and 11.55 million cells in 5.09 hours** on a single commodity GPU.
+- **Anatomical continuity and transcriptomic fidelity.** STITCH preserved hippocampal organization in virtual mouse-brain sections, alleviating the duplicated hippocampal structures seen with comparison methods. In held-out S36 reconstruction, it achieved higher cell and gene expression correlations and more accurate cell-type annotations than SpatialZ and isoST.
+- **One framework for 3D reconstruction and 2D repair.** Generate intermediate tissue sections, explore digital sections through a reconstructed volume, and restore missing regions within individual slices.
+- **Across spatial transcriptomics platforms.** Demonstrated on Stereo-seq, MERFISH, Visium and Xenium, spanning single-cell and spot-level data from Drosophila, mouse brain, human breast cancer and human cortex.
+
+## How STITCH works
+
+STITCH separates spatial reconstruction from gene-expression generation:
+
+1. **Encode expression.** A spatial-aware graph autoencoder (SAGA) compresses gene-expression profiles into a latent representation while incorporating local spatial context.
+2. **Reconstruct tissue geometry.** For 3D reconstruction, StructureFlow combines fused Gromov-Wasserstein matching with a learned velocity field to generate virtual coordinates between observed sections. For 2D repair, an internal diffusion model restores the cell-density map, which is decoded into cell coordinates.
+3. **Generate transcriptomes.** GeneFlow uses point-wise conditional flow matching to generate expression features at the reconstructed positions. Latent features are decoded back to gene expression; the Xenium workflow models expression directly. The point-wise formulation lets transcriptomic generation scale linearly with the number of generated cells.
+
+See the [paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557) for the method and benchmark results, and the [tutorials](#tutorials) for the package workflow.
 
 ## Installation
 
