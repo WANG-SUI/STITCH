@@ -1,0 +1,92 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stitch-st"
+version = "0.0.1"
+description = "STITCH: Spatial Transcriptomics Imputation via Flow Matching with Internal Learning"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [
+  { name = "suiwang", email = "wangsui.math@gmail.com" }
+]
+keywords = [
+  "spatial-transcriptomics",
+  "flow-matching",
+  "single-cell",
+  "generative-modeling"
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+  "numpy",
+  "scipy",
+  "pandas",
+  "scikit-learn",
+  "torch",
+  "anndata",
+  "scanpy",
+  "matplotlib",
+  "tqdm",
+  "POT",
+  "torchdiffeq",
+]
+
+[project.optional-dependencies]
+preprocess = ["squidpy"]
+graph = [
+  "torch-geometric",
+  "torch-cluster",
+  "torch-scatter",
+  "torch-sparse",
+]
+eval = [
+  "libpysal",
+  "esda",
+]
+plot = [
+  "seaborn",
+  "pyvista",
+]
+image = [
+  "torchvision",
+  "squidpy",
+  "Pillow",
+  "scikit-image",
+  "opencv-python",
+  "pyarrow",
+  "blobfile",
+]
+dev = [
+  "pytest",
+  "build",
+  "nbformat",
+  "nbclient",
+  "ipykernel",
+  "ipywidgets",
+  "jupyter",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["stitch_core", "stitch_core.*"]
+namespaces = false
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"stitch_core._vendor.sindiffusion" = ["LICENSE", "NOTICE", "README.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,6 @@
+SinDiffusion / improved-diffusion source distributed under the included Apache-2.0 LICENSE.
+Moved from this project's SinDiffusion-main-att/guided_diffusion into a private
+package namespace for installation. Existing source comments and attribution
+are retained. STITCH integration changes are marked in their affected files:
+explicit training device and mask path, configurable loader workers, and CPU-safe
+image scaling. Numerical diffusion, network and optimization formulas are unchanged.

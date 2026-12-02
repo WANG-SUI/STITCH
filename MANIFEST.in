@@ -1,0 +1,8 @@
+# Source distribution: only the software package and installation/license files.
+global-exclude *
+include pyproject.toml MANIFEST.in README.md LICENSE
+recursive-include stitch_core *.py
+include stitch_core/_vendor/sindiffusion/LICENSE
+include stitch_core/_vendor/sindiffusion/NOTICE
+include stitch_core/_vendor/sindiffusion/README.md
+global-exclude *.py[cod] .DS_Store
