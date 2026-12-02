@@ -1,16 +1,16 @@
 <div align="center">
 
-# STITCH
+# 🧬 STITCH
 
 ### Spatial Transcriptomics Imputation via Flow Matching with Internal Learning
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Paper](https://img.shields.io/badge/Paper-bioRxiv-b31b1b.svg)](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
+[![📄 Paper](https://img.shields.io/badge/Paper-bioRxiv-b31b1b.svg)](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
 [![GitHub stars](https://img.shields.io/github/stars/WANG-SUI/STITCH?style=social)](https://github.com/WANG-SUI/STITCH/stargazers)
 
 </div>
 
-[Highlights](#highlights) · [Method](#how-stitch-works) · [Installation](#installation) · [Tutorials](#tutorials) · [Data](#data-availability) · [Paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
+[✨ Highlights](#highlights) · [⚙️ Method](#how-stitch-works) · [📦 Installation](#installation) · [📓 Tutorials](#tutorials) · [🗂️ Data](#data-availability) · [Paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
 
 **From sparse tissue sections to continuous spatial transcriptomic atlases.** STITCH learns spatial and transcriptomic patterns from the observed tissue itself to generate virtual sections and repair missing regions. Its decoupled architecture combines internal learning with flow matching, enabling reconstruction without external reference atlases or matched histological images.
 
@@ -18,14 +18,18 @@
   <img src="https://raw.githubusercontent.com/WANG-SUI/STITCH/main/figure/Fig1.png" width="800" alt="STITCH framework: biological inputs, reconstruction workflow, and applications">
 </p>
 
-## Highlights
+<a id="highlights"></a>
 
-- **Atlas-scale reconstruction on a single GPU.** In our MERFISH mouse-brain study, STITCH expanded 54 observed sections containing 1.06 million cells into a continuous atlas of **571 sections and 11.55 million cells in 5.09 hours** on a single commodity GPU.
-- **Anatomical continuity and transcriptomic fidelity.** STITCH preserved hippocampal organization in virtual mouse-brain sections, alleviating the duplicated hippocampal structures seen with comparison methods. In held-out S36 reconstruction, it achieved higher cell and gene expression correlations and more accurate cell-type annotations than SpatialZ and isoST.
-- **One framework for 3D reconstruction and 2D repair.** Generate intermediate tissue sections, explore digital sections through a reconstructed volume, and restore missing regions within individual slices.
-- **Across spatial transcriptomics platforms.** Demonstrated on Stereo-seq, MERFISH, Visium and Xenium, spanning single-cell and spot-level data from Drosophila, mouse brain, human breast cancer and human cortex.
+## ✨ Highlights
 
-## How STITCH works
+- 🚀 **Atlas-scale reconstruction on a single GPU.** In our MERFISH mouse-brain study, STITCH expanded 54 observed sections containing 1.06 million cells into a continuous atlas of **571 sections and 11.55 million cells in 5.09 hours** on a single commodity GPU.
+- 🧠 **Anatomical continuity and transcriptomic fidelity.** STITCH preserved hippocampal organization in virtual mouse-brain sections, alleviating the duplicated hippocampal structures seen with comparison methods. In held-out S36 reconstruction, it achieved higher cell and gene expression correlations and more accurate cell-type annotations than SpatialZ and isoST.
+- 🧩 **One framework for 3D reconstruction and 2D repair.** Generate intermediate tissue sections, explore digital sections through a reconstructed volume, and restore missing regions within individual slices.
+- 🔬 **Across spatial transcriptomics platforms.** Demonstrated on Stereo-seq, MERFISH, Visium and Xenium, spanning single-cell and spot-level data from Drosophila, mouse brain, human breast cancer and human cortex.
+
+<a id="how-stitch-works"></a>
+
+## ⚙️ How STITCH works
 
 STITCH separates spatial reconstruction from gene-expression generation:
 
@@ -35,7 +39,9 @@ STITCH separates spatial reconstruction from gene-expression generation:
 
 See the [paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557) for the method and benchmark results, and the [tutorials](#tutorials) for the package workflow.
 
-## Installation
+<a id="installation"></a>
+
+## 📦 Installation
 
 Clone the repository to access the software and notebooks:
 
@@ -58,7 +64,9 @@ python -m pip install -e ".[image,dev]"
 
 Import the package with `import stitch_core as stitch`. The notebooks remain in `demo/` and are not installed with the package.
 
-## Tutorials
+<a id="tutorials"></a>
+
+## 📓 Tutorials
 
 Each notebook walks through data loading, model training, reconstruction and visualization. Edit its adjacent `config.py` for input paths, slices and parameters, then run the cells in order. Relative paths are resolved from `config.runtime.work_root`.
 
@@ -72,7 +80,9 @@ Each notebook walks through data loading, model training, reconstruction and vis
 
 The S36.5 notebook includes inline reconstruction and cell-type annotation plots, with enlarged hippocampal views.
 
-## Data availability
+<a id="data-availability"></a>
+
+## 🗂️ Data availability
 
 Input data and pretrained weights are not bundled. The 3D tutorials use prepared AnnData files containing expression features, spatial coordinates and slice labels; see each notebook and configuration for the required fields.
 
@@ -83,7 +93,9 @@ The datasets used in our paper are available from the following public resources
 - **Visium BRCA and DLPFC:** [So3D Database](https://So3D.bio-database.com/download.jsp)
 - **Xenium 2D Mouse Brain:** [10x Genomics Portal](https://www.10xgenomics.com/datasets/fresh-frozen-mouse-brain-for-xenium-explorer-demo-1-standard)
 
-## Citation
+<a id="citation"></a>
+
+## 📖 Citation
 
 <details>
 <summary>BibTeX</summary>
@@ -103,6 +115,8 @@ If you find STITCH useful for your research, please cite:
 
 </details>
 
-## License
+<a id="license"></a>
+
+## ⚖️ License
 
 STITCH is available under the [MIT license](LICENSE). Bundled SinDiffusion code retains its [Apache-2.0 license](stitch_core/_vendor/sindiffusion/LICENSE) and [notices](stitch_core/_vendor/sindiffusion/NOTICE).
