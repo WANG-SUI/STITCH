@@ -43,26 +43,26 @@ See the [paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.7295
 
 ## 📦 Installation
 
-Clone the repository to access the software and notebooks:
+Install the packaged release from [GitHub Releases](https://github.com/WANG-SUI/STITCH/releases/tag/v0.0.1). Start with the [installation guide](docs/INSTALLATION.md) to set up Python 3.10, PyTorch and the matching graph extensions.
+
+After downloading the wheel and installing those dependencies:
 
 ```bash
-git clone https://github.com/WANG-SUI/STITCH.git
-cd STITCH
+# 3D reconstruction
+python -m pip install "./stitch_st-0.0.1-py3-none-any.whl[graph,eval]" "torch-geometric==2.8.0"
+
+# Add 2D tissue repair
+python -m pip install "./stitch_st-0.0.1-py3-none-any.whl[image]" "torch==2.5.1" "torchvision==0.20.1"
 ```
 
-Install [PyTorch](https://pytorch.org/get-started/locally/) for your CPU or CUDA environment. For 3D reconstruction, install `torch-cluster`, `torch-scatter` and `torch-sparse` using [PyG wheels](https://data.pyg.org/whl/) that match your PyTorch and CUDA versions, then run:
+Check the installation:
 
 ```bash
-python -m pip install -e ".[graph,eval,dev]"
+python -m pip check
+python -c "import stitch_core as stitch; print(stitch.__version__)"
 ```
 
-For Xenium 2D repair, install the matching torchvision version and use:
-
-```bash
-python -m pip install -e ".[image,dev]"
-```
-
-Import the package with `import stitch_core as stitch`. The notebooks remain in `demo/` and are not installed with the package.
+Import with `import stitch_core as stitch`. Use the [v0.0.1 notebooks](https://github.com/WANG-SUI/STITCH/tree/v0.0.1/demo) with this release; notebooks remain separate from the installed package. See the guide for [Jupyter setup](docs/INSTALLATION.md#5-open-the-tutorials) and [editable source installation](docs/INSTALLATION.md#working-on-the-source).
 
 <a id="tutorials"></a>
 
