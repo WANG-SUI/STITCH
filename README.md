@@ -78,7 +78,9 @@ Each notebook walks through data loading, model training, reconstruction and vis
 | Visium human DLPFC | [Virtual section generation](demo/dlpfc_visium/dlpfc_visium_stitch.ipynb) |
 | Xenium mouse brain | [2D tissue repair](demo/xenium_2d/xenium_2d_repair.ipynb) |
 
-The S36.5 notebook includes inline reconstruction and cell-type annotation plots, with enlarged hippocampal views.
+The whole-brain, Xenium and S18 notebooks include saved execution outputs and figures: atlas overview and digital sections, 2D repair and cell-type annotations, and S18 UMAP and spatial annotations. The S36.5 notebook includes reconstruction and annotation plots with hippocampal views.
+
+To run the latest notebooks on `main`, use the [matching source installation](docs/INSTALLATION.md#working-on-the-source). The packaged v0.0.1 release pairs with the notebooks at its version tag.
 
 <a id="data-availability"></a>
 
@@ -120,3 +122,4 @@ If you find STITCH useful for your research, please cite:
 ## ⚖️ License
 
 STITCH is available under the [MIT license](LICENSE). Bundled SinDiffusion code retains its [Apache-2.0 license](stitch_core/_vendor/sindiffusion/LICENSE) and [notices](stitch_core/_vendor/sindiffusion/NOTICE).
+

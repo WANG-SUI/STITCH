@@ -70,10 +70,13 @@ The `v0.0.1` tutorials match the installed release. Notebooks are kept in the re
 
 ## Working on the source
 
-For editable installation, clone the repository, install the matching PyTorch and graph extensions above, then run:
+Use the `main` source with the latest whole-brain, Xenium and S18 notebooks, which use the updated plotting APIs. Install the matching PyTorch and graph extensions above, then run:
 
 ```bash
+git clone https://github.com/WANG-SUI/STITCH.git
+cd STITCH
 python -m pip install -e ".[graph,eval]" "torch-geometric==2.8.0"
 ```
 
 Add `image` for 2D repair. Install notebook tools separately as shown above. When using the development branch, use its accompanying notebooks and source together.
+

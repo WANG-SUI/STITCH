@@ -32,8 +32,8 @@ def make_config(dataset="full", importance_sampling=False):
         ("full_trained_models/full_stitch_flow/gene_velocity_stitch_stitch.pth" if full else
          "output/mouse_s36_5/from_scratch/checkpoints/gene_velocity_stitch_mini.pth")
     )
-    return ExperimentConfig(
-        runtime=RuntimeConfig(work_root=WORK_ROOT, device="cuda", seed=None if full else 42),
+    config = ExperimentConfig(
+        runtime=RuntimeConfig(work_root=WORK_ROOT, device="cuda", seed=42),
         data=DataConfig(
             path=Path("data/mouse_full/Zhuang-ABCA-2-log2_54_annotated.h5ad" if full else "data/mouse_s36_5/mini_mouse_brain.h5ad"),
             source_path=None if full else Path("data/mouse_full/Zhuang-ABCA-2-log2_54_annotated.h5ad"),
@@ -51,17 +51,17 @@ def make_config(dataset="full", importance_sampling=False):
             training=AutoencoderTrainingConfig(
                 input_dim=1122, hidden_dims=[256, 256, 256] if full else [256, 256],
                 decoder_hidden_dims=[256, 256, 256] if full else [256, 256],
-                latent_dim=64 if full else 48, num_heads=5 if full else 4,
+                latent_dim=64 if full else 48, num_heads=4,
                 conv_spatial_input_dim=4, distance_decay_inter_init=0.,
                 dropout=.1, lr=1e-3 if full else 8e-4, weight_decay=1e-5,
                 max_epochs=500 if full else 1000,
                 loss_weights=AutoencoderLossWeights(mse=1., cosine=.1, manifold=10.))),
         structure_flow=StructureFlowConfig(
             dimensions=3, matching="local_fgw", class_key="class", subclass_key="subclass",
-            hidden_dim=256, num_layers=4, num_frequencies=5, n_landmarks=15000,
-            fgw_alpha=.6, geodesic_neighbors=12, epochs=1200 if full else 1000,
+            hidden_dim=256, num_layers=4, num_frequencies=6 if full else 5, n_landmarks=15000,
+            coupling_method="sample", fgw_alpha=.6, geodesic_neighbors=12, epochs=1200 if full else 1000,
             batch_size=8000, lr=1e-3, ode_steps=50, postprocess="merge",
-            filter_outliers=True, outlier_stage="before_merge", outlier_k=5, outlier_z_threshold=4.),
+            filter_outliers=True, outlier_stage="before_merge", outlier_k=6 if full else 5, outlier_z_threshold=5. if full else 4.),
         gene_flow=GeneFlowConfig(
             epochs=1000, batch_size=5000, lr=1.5e-3 if importance_sampling else 1e-3,
             model_dim=256, num_blocks=5 if full else 4, dropout=.1, weight_decay=1e-4,
@@ -85,6 +85,21 @@ def make_config(dataset="full", importance_sampling=False):
             chunk_dir=Path("full_virtural_data/Stitch_Chunks") if full else None,
             supplement_chunk_dir=Path("full_virtural_data/supplement") if full else None),
     )
+    if full:
+        run = Path("output/demo_runs_20261202/mouse_full")
+        config.outputs.encoded_data = run / "encoded.h5ad"
+        config.outputs.autoencoder_checkpoint = run / "autoencoder.pth"
+        config.outputs.gene_checkpoint = run / "gene_flow.pth"
+        config.outputs.structure_checkpoint = run / "structure_flow.pth"
+        config.outputs.coordinate_dir = run / "coordinates"
+        config.outputs.supplement_coordinate_dir = run / "wide_coordinates"
+        config.outputs.generated_dir = run / "generated"
+        config.outputs.chunk_dir = run / "chunks"
+        config.outputs.supplement_chunk_dir = run / "wide_chunks"
+        if importance_sampling:
+            config.gene_flow.sampling_label_ratio = 0.16503506024916603
+    return config
+
 
 
 CONFIG = make_config("full")

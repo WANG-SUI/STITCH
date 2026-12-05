@@ -8,6 +8,9 @@ from importlib import import_module
 __version__ = "0.0.1"
 
 _PUBLIC_API = {
+    "plot_latent_umap": (".plotting", "plot_latent_umap"),
+    "plot_atlas_sections": (".plotting", "plot_atlas_sections"),
+    "plot_spatial_panels": (".plotting", "plot_spatial_panels"),
     "save_repair_results": (".data.io", "save_repair_results"),
     "select_repair_cells": (".data.io", "select_repair_cells"),
     "DensityRepair": (".density_repair", "DensityRepair"),

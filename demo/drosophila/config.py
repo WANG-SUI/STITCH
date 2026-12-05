@@ -45,8 +45,9 @@ def make_config(gap_size=None, mode="stitch"):
     # Coordinate conventions have different neighborhood radii.
     graph_radius = 17. if gap_size is None else 9.
     config = ExperimentConfig(
-        runtime=RuntimeConfig(work_root=Path("."), device="cuda"),
-        data=DataConfig(path=Path("../DATA/E7-9h_cellbin_tdr_v2_moranI_1000.h5ad"),
+        runtime=RuntimeConfig(work_root=Path(__file__).resolve().parents[2] if gap_size is None else Path("."),
+                              device="cuda", seed=42 if gap_size is None else None),
+        data=DataConfig(path=Path("data/fruit_s18/prepared.h5ad" if gap_size is None else "../DATA/E7-9h_cellbin_tdr_v2_moranI_1000.h5ad"),
                         spatial_key="align_spatial" if gap_size is None else "3d_align_spatial",
                         slice_key="slices", label_key="anno_cell_type", latent_key="GAT_latent"),
         task=SliceTask(source=source, target=target, times=times, heldout=heldout,
@@ -67,14 +68,15 @@ def make_config(gap_size=None, mode="stitch"):
             outlier_k=5, outlier_z_threshold=5.),
         gene_flow=GeneFlowConfig(
             mode=mode, epochs=1000, batch_size=1000,
-            lr=(1e-4 if gap_size is None or mode == "stitch-n" else 2e-4),
+            lr=(1e-4 if mode == "stitch-n" else 2e-4),
             model_dim=256, num_blocks=4, dropout=.1, weight_decay=1e-5,
             global_sample_prob=.1 if mode == "stitch-n" else .3,
             steps_per_epoch=20, updates_per_batch=1, standardize_latent=False,
             graph_radius=graph_radius, num_samples=3, ode_steps=100, joint_inference=mode == "stitch-n"),
         annotation=AnnotationConfig(
             enabled=gap_size is None, labels=("anno_cell_type", "anno_tissue"),
-            representation="expression", n_estimators=300, min_samples_leaf=4),
+            representation="latent" if gap_size is None else "expression",
+            n_estimators=150 if gap_size is None else 300, min_samples_leaf=4),
         evaluation=EvaluationConfig(context_slices=tuple(name for name in ORDERED_SLICES if name not in missing)),
         outputs=OutputConfig(
             encoded_data=Path(encoded_path), autoencoder_checkpoint=Path(autoencoder_path),
@@ -84,7 +86,18 @@ def make_config(gap_size=None, mode="stitch"):
             completed_data=Path(completed_path), slice_names=names, time_digits=4,
             coordinate_files={.5: Path("generated_virtural_coords_S18.npy")} if gap_size is None else None),
     )
+    if gap_size is None:
+        run = Path("output/demo_runs_20261202/drosophila") / "s18"
+        config.outputs.encoded_data = run / "encoded.h5ad"
+        config.outputs.autoencoder_checkpoint = run / "autoencoder.pth"
+        config.outputs.structure_checkpoint = run / "structure_flow.pth"
+        config.outputs.gene_checkpoint = run / "gene_flow.pth"
+        config.outputs.coordinate_dir = run / "coordinates"
+        config.outputs.coordinate_files = None
+        config.outputs.generated_dir = run / "generated"
+        config.outputs.completed_data = run / "completed.h5ad"
     return config
 
 
 CONFIG = make_config()
+
