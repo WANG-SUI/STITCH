@@ -82,6 +82,8 @@ The whole-brain, Xenium and S18 notebooks include saved execution outputs and fi
 
 To run the latest notebooks on `main`, use the [matching source installation](docs/INSTALLATION.md#working-on-the-source). The packaged v0.0.1 release pairs with the notebooks at its version tag.
 
+For plotting, `plot_slices` already supports annotated slice comparisons and zooms. `plot_repair` provides the Xenium repair panels; `plot_latent_umap` and `plot_atlas_sections` provide the UMAP and whole-brain views used by the updated tutorials.
+
 <a id="data-availability"></a>
 
 ## 🗂️ Data availability
