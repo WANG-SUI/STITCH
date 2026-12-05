@@ -318,8 +318,11 @@ def _panel_colors(labels, palette=None):
 
 def plot_spatial_panels(items, titles, *, spatial_key="spatial", label_key=None,
                         gene=None, palette=None, point_size=3, figsize=None,
-                        alpha=1., invert_y=False, legend_columns=5):
-    """Draw observed/generated AnnData on shared axes and color scales."""
+                        alpha=1., invert_y=False, legend_columns=5, cmap="viridis"):
+    """Draw observed/generated AnnData on shared axes and color scales.
+
+    ``palette`` maps annotation labels to colors; ``cmap`` sets the gene-expression colormap.
+    """
     import numpy as np
     import scipy.sparse as sp
     import matplotlib.pyplot as plt
@@ -342,7 +345,7 @@ def plot_spatial_panels(items, titles, *, spatial_key="spatial", label_key=None,
     for i, (a, coords, title) in enumerate(zip(items, xy, titles)):
         ax = axes[0, i]
         if gene is not None:
-            points = ax.scatter(*coords.T, c=values[i], s=point_size, cmap="viridis", vmin=vmin, vmax=vmax, edgecolors="none")
+            points = ax.scatter(*coords.T, c=values[i], s=point_size, cmap=cmap, vmin=vmin, vmax=vmax, edgecolors="none")
         else:
             ax.scatter(*coords.T, c=[colors[v] for v in a.obs[label_key].astype(str)], s=point_size, alpha=alpha, edgecolors="none", rasterized=True)
         ax.set(title=title, aspect="equal", xlim=(lo[0]-pad[0],hi[0]+pad[0]), ylim=(lo[1]-pad[1],hi[1]+pad[1]))
