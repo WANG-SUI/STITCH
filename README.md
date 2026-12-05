@@ -5,12 +5,12 @@
 ### Spatial Transcriptomics Imputation via Flow Matching with Internal Learning
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![📄 Paper](https://img.shields.io/badge/Paper-bioRxiv-b31b1b.svg)](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
+[![📄 Paper](https://img.shields.io/badge/Paper-bioRxiv-b31b1b.svg)](https://www.biorxiv.org/content/10.64898/2026.06.03.729557v2)
 [![GitHub stars](https://img.shields.io/github/stars/WANG-SUI/STITCH?style=social)](https://github.com/WANG-SUI/STITCH/stargazers)
 
 </div>
 
-[✨ Highlights](#highlights) · [⚙️ Method](#how-stitch-works) · [📦 Installation](#installation) · [📓 Tutorials](#tutorials) · [🗂️ Data](#data-availability) · [Paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557)
+[✨ Highlights](#highlights) · [⚙️ Method](#how-stitch-works) · [📦 Installation](#installation) · [📓 Tutorials](#tutorials) · [🗂️ Data](#data-availability) · [Paper](https://www.biorxiv.org/content/10.64898/2026.06.03.729557v2)
 
 **From sparse tissue sections to continuous spatial transcriptomic atlases.** STITCH learns spatial and transcriptomic patterns from the observed tissue itself to generate virtual sections and repair missing regions. Its decoupled architecture combines internal learning with flow matching, enabling reconstruction without external reference atlases or matched histological images.
 
@@ -37,7 +37,7 @@ STITCH separates spatial reconstruction from gene-expression generation:
 2. **Reconstruct tissue geometry.** For 3D reconstruction, StructureFlow combines fused Gromov-Wasserstein matching with a learned velocity field to generate virtual coordinates between observed sections. For 2D repair, an internal diffusion model restores the cell-density map, which is decoded into cell coordinates.
 3. **Generate transcriptomes.** GeneFlow uses point-wise conditional flow matching to generate expression features at the reconstructed positions. Latent features are decoded back to gene expression; the Xenium workflow models expression directly. The point-wise formulation lets transcriptomic generation scale linearly with the number of generated cells.
 
-See the [paper](https://www.biorxiv.org/content/early/2026/06/06/2026.06.03.729557) for the method and benchmark results, and the [tutorials](#tutorials) for the package workflow.
+See the [paper](https://www.biorxiv.org/content/10.64898/2026.06.03.729557v2) for the method and benchmark results, and the [tutorials](#tutorials) for the package workflow.
 
 <a id="installation"></a>
 
