@@ -9,17 +9,20 @@ from stitch_core.configs.experiment import (
 from stitch_core.configs.autoencoder import AutoencoderLossWeights, AutoencoderTrainingConfig
 
 
+WORK_ROOT = Path(__file__).resolve().parents[2]
+RUN_ROOT = Path("output/demo_runs_20261202") / "brca_visium"
+
 CONFIG = ExperimentConfig(
-    runtime=RuntimeConfig(work_root=Path("."), device="cuda", seed=None),
+    runtime=RuntimeConfig(work_root=WORK_ROOT, device="cuda", seed=42),
     data=DataConfig(
-        path=Path("BRCA_data/BRCA_Top1500_SVGs.h5ad"),
+        path=Path("data/brca/brca_prepared.h5ad"),
         spatial_key="3d_spatial_scaled", slice_key="slices",
         label_key="Celltype", latent_key="latent",
     ),
     task=SliceTask(
         source="0.0", target="39.52", heldout=("19.76",),
         evaluation_slices={0.5: "19.76"},
-        times=tuple(round(index * 0.1, 1) for index in range(1, 10)),
+        times=(0.5,),
     ),
     autoencoder=AutoencoderConfig(
         graph_radius=7.0,
@@ -51,3 +54,10 @@ CONFIG = ExperimentConfig(
         time_digits=1, slice_name_template="S1.{index}", slice_index_scale=10,
     ),
 )
+
+CONFIG.outputs.encoded_data = RUN_ROOT / "encoded.h5ad"
+CONFIG.outputs.autoencoder_checkpoint = RUN_ROOT / "autoencoder.pth"
+CONFIG.outputs.structure_checkpoint = RUN_ROOT / "structure_flow.pth"
+CONFIG.outputs.gene_checkpoint = RUN_ROOT / "gene_flow.pth"
+CONFIG.outputs.coordinate_dir = RUN_ROOT / "coordinates"
+CONFIG.outputs.generated_dir = RUN_ROOT / "generated"

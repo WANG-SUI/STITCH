@@ -9,10 +9,13 @@ from stitch_core.configs.experiment import (
 from stitch_core.configs.autoencoder import AutoencoderLossWeights, AutoencoderTrainingConfig
 
 
+WORK_ROOT = Path(__file__).resolve().parents[2]
+RUN_ROOT = Path("output/demo_runs_20261203") / "dlpfc_classification05"
+
 CONFIG = ExperimentConfig(
-    runtime=RuntimeConfig(work_root=Path("."), device="cuda", seed=None),
+    runtime=RuntimeConfig(work_root=WORK_ROOT, device="cuda", seed=42),
     data=DataConfig(
-        path=Path("DLPFC_DATA/DLPFC_4slices_Top1500_SVGs.h5ad"),
+        path=Path("data/dlpfc/DLPFC_4slices_Top1500_SVGs.h5ad"),
         spatial_key="3d_spatial_scaled", slice_key="slices_id",
         label_key="Cluster", latent_key="latent",
     ),
@@ -26,7 +29,8 @@ CONFIG = ExperimentConfig(
             input_dim=1500, hidden_dims=[256, 256], decoder_hidden_dims=[256, 256],
             latent_dim=48, num_heads=4, conv_spatial_input_dim=4,
             dropout=0.1, lr=8e-4, weight_decay=1e-5, max_epochs=1000,
-            loss_weights=AutoencoderLossWeights(mse=1.0, cosine=0.05),
+            label_key="Cluster",
+            loss_weights=AutoencoderLossWeights(mse=1.0, cosine=0.05, classification=0.5),
         ),
     ),
     structure_flow=StructureFlowConfig(
@@ -51,3 +55,10 @@ CONFIG = ExperimentConfig(
         time_digits=3, slice_name_template="S1.{index:03d}", slice_index_scale=1000,
     ),
 )
+
+CONFIG.outputs.encoded_data = RUN_ROOT / "encoded.h5ad"
+CONFIG.outputs.autoencoder_checkpoint = RUN_ROOT / "autoencoder.pth"
+CONFIG.outputs.structure_checkpoint = RUN_ROOT / "structure_flow.pth"
+CONFIG.outputs.gene_checkpoint = RUN_ROOT / "gene_flow.pth"
+CONFIG.outputs.coordinate_dir = RUN_ROOT / "coordinates"
+CONFIG.outputs.generated_dir = RUN_ROOT / "generated"

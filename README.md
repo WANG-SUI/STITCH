@@ -74,11 +74,11 @@ Each notebook walks through data loading, model training, reconstruction and vis
 | --- | --- |
 | MERFISH mouse brain | [S36.5 reconstruction](demo/mouse_brain_3d/mouse_brain_s36_5_reconstruction.ipynb) · [Whole-brain interpolation](demo/mouse_brain_3d/mouse_brain_full_interpolation.ipynb) |
 | Stereo-seq Drosophila | [Continuous-gap reconstruction](demo/drosophila/drosophila_cross_validation.ipynb) · [S18 reconstruction](demo/drosophila/drosophila_s18_reconstruction.ipynb) |
-| Visium breast cancer | [Virtual section generation](demo/brca_visium/brca_visium_stitch.ipynb) |
+| Visium breast cancer | [Held-out midpoint reconstruction](demo/brca_visium/brca_visium_stitch.ipynb) |
 | Visium human DLPFC | [Virtual section generation](demo/dlpfc_visium/dlpfc_visium_stitch.ipynb) |
 | Xenium mouse brain | [2D tissue repair](demo/xenium_2d/xenium_2d_repair.ipynb) |
 
-The whole-brain, Xenium and S18 notebooks include saved execution outputs and figures: atlas overview and digital sections, 2D repair and cell-type annotations, and S18 UMAP and spatial annotations. The S36.5 notebook includes reconstruction and annotation plots with hippocampal views.
+The whole-brain, Xenium and S18 notebooks include saved execution outputs and figures: atlas overview and digital sections, 2D repair and cell-type annotations, and S18 UMAP and spatial annotations. The S36.5 notebook includes reconstruction and annotation plots with hippocampal views. The BRCA notebook includes saved outputs for one held-out midpoint section, with cell-type and DCN expression comparisons. The DLPFC notebook includes saved outputs for 29 virtual sections with a SAGA classification-loss weight of 0.5 and selected spatial annotation panels. Each of these three notebooks also provides a cell for redrawing the saved results.
 
 To run the latest notebooks on `main`, use the [matching source installation](docs/INSTALLATION.md#working-on-the-source). The packaged v0.0.1 release pairs with the notebooks at its version tag.
 
