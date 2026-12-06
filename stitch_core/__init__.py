@@ -8,6 +8,11 @@ from importlib import import_module
 __version__ = "0.0.1"
 
 _PUBLIC_API = {
+    "resolve_palette": (".plotting", "resolve_palette"),
+    "compute_latent_umap": (".plotting", "compute_latent_umap"),
+    "load_atlas_coordinates": (".plotting", "load_atlas_coordinates"),
+    "plot_atlas_overview": (".plotting", "plot_atlas_overview"),
+    "plot_digital_sections": (".plotting", "plot_digital_sections"),
     "plot_latent_umap": (".plotting", "plot_latent_umap"),
     "plot_atlas_sections": (".plotting", "plot_atlas_sections"),
     "plot_spatial_panels": (".plotting", "plot_spatial_panels"),

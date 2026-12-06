@@ -1,156 +1,538 @@
-"""Spatial reconstruction, density repair and dataset inspection figures."""
+"""Composable spatial plots for AnnData, with optional experiment adapters.
+
+Plotting returns live Matplotlib figures and never changes input data. Pass
+``axes`` to embed panels, and ``save`` to export explicitly. Legacy inspection
+functions retain their Path return when an output_path is supplied.
+"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Sequence
 
-from stitch_core.data.io import select_boundaries
-
-__all__ = ["plot_slices", "plot_repair"]
-
-
-# Class-prefix palette used in the MERFISH manuscript figures.
 _MERFISH_CLASS_COLORS = {
-    1: "#4DB6AC", 2: "#26A69A", 3: "#AED581", 4: "#6200EA",
-    5: "#FFCC80", 6: "#4CAF50", 8: "#1E90FF", 9: "#00BFFF",
-    10: "#00BCD4", 11: "#0097A7", 12: "#FF69B4", 13: "#4169E1",
-    14: "#FF1493", 15: "#DC143C", 16: "#C71585", 17: "#DAA520",
-    18: "#FFD700", 19: "#8B4513", 20: "#CD853F", 21: "#A0522D",
-    22: "#BC8F8F", 23: "#BA55D3", 24: "#DDA0DD", 25: "#FFFF00",
-    26: "#9370DB", 27: "#6A5ACD", 28: "#6B8E23", 29: "#556B2F",
-    30: "#FFCDD2", 31: "#F8BBD0", 32: "#FCE4EC", 33: "#FF8A80",
-    34: "#FFF0F5",
+    1: '#4DB6AC', 2: '#26A69A', 3: '#AED581', 4: '#6200EA',
+    5: '#FFCC80', 6: '#4CAF50', 8: '#1E90FF', 9: '#00BFFF',
+    10: '#00BCD4', 11: '#0097A7', 12: '#FF69B4', 13: '#4169E1',
+    14: '#FF1493', 15: '#DC143C', 16: '#C71585', 17: '#DAA520',
+    18: '#FFD700', 19: '#8B4513', 20: '#CD853F', 21: '#A0522D',
+    22: '#BC8F8F', 23: '#BA55D3', 24: '#DDA0DD', 25: '#FFFF00',
+    26: '#9370DB', 27: '#6A5ACD', 28: '#6B8E23', 29: '#556B2F',
+    30: '#FFCDD2', 31: '#F8BBD0', 32: '#FCE4EC', 33: '#FF8A80', 34: '#FFF0F5',
 }
 
 
-def plot_slices(
-    adata, generated, config, time=None, label_key=None, *, palette=None,
-    point_size=3, zoom_bounds=None, zoom_point_size=None, titles=None,
-    show_axes=True, show_legend=False, legend_columns=5, figsize=None,
-):
-    """Plot observed boundaries and a virtual slice; return the Matplotlib figure.
+def _label_values(values, clean=False):
+    import pandas as pd
+    labels = pd.Series(values, copy=False).astype(object)
+    labels = labels.where(pd.notna(labels), 'Unknown').astype(str)
+    if clean:
+        labels = labels.str.replace(r'\.0$', '', regex=True).replace('nan', 'Unknown')
+    return labels.to_numpy()
 
-    ``palette`` accepts a label-to-color mapping or ``"merfish_class"`` for
-    manuscript class-prefix colors. ``zoom_bounds=(xmin, xmax, ymin, ymax)``
-    adds a second row and outlines that region on the whole-section views.
-    Marker sizes are areas in points squared. Files are written only when
-    ``config.outputs.figure_dir`` is set; otherwise the figure stays in memory.
-    """
+
+def _panel_colors(labels, palette=None, *, na_color='#E0E0E0'):
+    """Resolve a complete ordered category universe; shared by every renderer."""
     import re
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
+    labels = list(dict.fromkeys(map(str, labels)))
+    if isinstance(palette, Mapping):
+        palette = {str(k): v for k, v in palette.items()}
+        missing = set(labels) - set(palette) - {'Unknown'}
+        if missing:
+            raise ValueError(f'Palette has no colors for: {sorted(missing)}')
+        colors = {k: palette.get(k, na_color) for k in labels}
+    elif isinstance(palette, str) and palette == 'merfish_class':
+        colors = {}
+        for label in labels:
+            prefix = re.match(r'^(\d+)', label)
+            colors[label] = _MERFISH_CLASS_COLORS.get(int(prefix.group(1)), '#333333') if prefix else na_color
+    else:
+        if isinstance(palette, str) and palette == 'xenium':
+            from scanpy.plotting import palettes
+            source = palettes.vega_20_scanpy if len(labels) <= 20 else palettes.godsnot_102
+        elif palette is None or isinstance(palette, str):
+            cmap = plt.get_cmap(palette or 'tab20', max(len(labels), 1))
+            source = [cmap(i) for i in range(len(labels))]
+        else:
+            source = list(palette)
+        if len(source) < len(labels):
+            raise ValueError(f'Palette needs at least {len(labels)} colors.')
+        colors = dict(zip(labels, source))
+    if 'Unknown' in colors and not (isinstance(palette, Mapping) and 'Unknown' in palette):
+        colors['Unknown'] = na_color
+    for color in colors.values():
+        to_rgba(color)
+    return colors
+
+
+def resolve_palette(items, label_key, palette=None, *, category_order=None, na_color='#E0E0E0'):
+    """Return a reusable label-to-color dict without modifying AnnData.
+
+    Explicit palette wins over ``uns[f'{label_key}_colors']``. Otherwise use
+    categorical order (including unused categories), or sorted string labels.
+    For string-valued subsets, resolve once on the full data and reuse the dict.
+    Conflicting saved colors require an explicit palette. Nulls are 'Unknown'.
+    """
+    import pandas as pd
+    from matplotlib.colors import to_rgba
+    items = [items] if hasattr(items, 'obs') else list(items)
+    clean = isinstance(palette, str) and palette == 'xenium'
+    observed, categories, saved = set(), [], {}
+    for item in items:
+        series = item.obs[label_key]
+        observed.update(_label_values(series, clean))
+        names = list(_label_values(series.cat.categories, clean)) if isinstance(series.dtype, pd.CategoricalDtype) else []
+        categories.extend(names)
+        stored = item.uns.get(f'{label_key}_colors')
+        if palette is None and stored is not None:
+            if isinstance(stored, Mapping):
+                pairs = {str(k): v for k, v in stored.items()}.items()
+            elif names and len(stored) == len(names):
+                pairs = zip(names, stored)
+            else:
+                raise ValueError(f'{label_key}_colors must match the categorical order.')
+            for label, color in pairs:
+                if label in saved and to_rgba(saved[label]) != to_rgba(color):
+                    raise ValueError(f'Conflicting saved colors for {label!r}; pass palette explicitly.')
+                saved[label] = color
+    if category_order is not None:
+        order = list(dict.fromkeys(map(str, category_order)))
+        if observed - set(order) - {'Unknown'}:
+            raise ValueError('category_order must include all observed categories.')
+        order += sorted(observed - set(order))
+    elif categories and not clean:
+        order = list(dict.fromkeys(categories))
+        order += sorted(observed - set(order))
+    else:
+        order = sorted(observed)
+    # Explicit mappings need cover only labels that actually occur.
+    if isinstance(palette, Mapping):
+        order = [x for x in order if x in observed or x in {str(k) for k in palette}]
+    colors = _panel_colors(order, palette, na_color=na_color)
+    colors.update(saved)
+    return colors
+
+
+def _axes_grid(count, axes=None, ncols=None, figsize=None):
     import numpy as np
     import matplotlib.pyplot as plt
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Rectangle
+    if count < 1:
+        raise ValueError('Provide at least one panel.')
+    if axes is not None:
+        flat = np.asarray(axes, dtype=object).reshape(-1)
+        if len(flat) != count or len({id(ax.figure) for ax in flat}) != 1:
+            raise ValueError(f'axes must contain {count} axes from one figure.')
+        return flat[0].figure, flat, False
+    ncols = count if ncols is None else int(ncols)
+    if ncols < 1:
+        raise ValueError('ncols must be positive.')
+    ncols = min(ncols, count)
+    nrows = (count + ncols - 1) // ncols
+    fig, grid = plt.subplots(nrows, ncols, figsize=figsize or (4*ncols, 5*nrows), squeeze=False)
+    for ax in grid.flat[count:]:
+        ax.axis('off')
+    return fig, grid.ravel()[:count], True
 
-    time = min(generated, key=lambda value: abs(value - .5)) if time is None else time
-    source, target = select_boundaries(adata, config)
-    items = [source, generated[time], target]
-    names = titles if titles is not None else [
-        config.task.source, config.outputs.slice_name(time), config.task.target]
-    if len(names) != 3:
-        raise ValueError("titles must contain the source, virtual and target titles.")
+
+def _coordinates(item, spatial_key, dimensions=(0, 1)):
+    import numpy as np
+    coords = np.asarray(item.obsm[spatial_key])
+    if coords.ndim != 2 or len(set(dimensions)) != len(dimensions) or min(dimensions) < 0 or max(dimensions) >= coords.shape[1]:
+        raise ValueError('dimensions must select distinct columns of the coordinate array.')
+    coords = coords[:, dimensions]
+    if not np.isfinite(coords).all():
+        raise ValueError(f'{spatial_key} contains nonfinite coordinates.')
+    return coords
+
+
+def _bounds(coordinates, padding=.03):
+    import numpy as np
+    nonempty = [x for x in coordinates if len(x)]
+    if not nonempty:
+        return (0., 1.), (0., 1.)
+    xy = np.concatenate(nonempty)
+    lo, hi = xy.min(0), xy.max(0)
+    pad = np.maximum((hi-lo)*padding, 1e-6)
+    return (lo[0]-pad[0], hi[0]+pad[0]), (lo[1]-pad[1], hi[1]+pad[1])
+
+
+def _spatial_colors(items, label_key, gene, color, palette, category_order,
+                    layer, use_raw, vmin, vmax, norm, na_color):
+    import numpy as np
+    import pandas as pd
+    from scipy.sparse import issparse
+    from matplotlib.colors import Normalize
+    if sum(x is not None for x in (color, label_key, gene)) > 1:
+        raise ValueError('Choose only one of color, label_key or gene.')
+    continuous_obs = None
+    if color is not None:
+        if color in items[0].obs:
+            if pd.api.types.is_numeric_dtype(items[0].obs[color]):
+                continuous_obs = color
+            else:
+                label_key = color
+        else:
+            gene = color
+    if label_key is not None:
+        colors = resolve_palette(items, label_key, palette, category_order=category_order, na_color=na_color)
+        clean = isinstance(palette, str) and palette == 'xenium'
+        labels = [_label_values(a.obs[label_key], clean) for a in items]
+        shown = set().union(*(set(x) for x in labels))
+        return [[colors[x] for x in names] for names in labels], {k:v for k,v in colors.items() if k in shown}, None, label_key
+    if gene is None and continuous_obs is None:
+        return [None] * len(items), {}, None, None
+    if layer is not None and use_raw:
+        raise ValueError('layer and use_raw cannot be used together.')
+    values = []
+    for a in items:
+        if continuous_obs is not None:
+            value = a.obs[continuous_obs].to_numpy(dtype=float, na_value=np.nan)
+        else:
+            source = a.raw if use_raw else a
+            if source is None:
+                raise ValueError('use_raw=True requires adata.raw.')
+            value = source[:, [gene]].X if layer is None else a[:, [gene]].layers[layer]
+            value = value.toarray() if issparse(value) else np.asarray(value)
+        values.append(np.asarray(value).ravel())
+    if norm is not None and (vmin is not None or vmax is not None):
+        raise ValueError('Pass norm or vmin/vmax, not both.')
+    if norm is None:
+        finite = np.concatenate(values)
+        finite = finite[np.isfinite(finite)]
+        norm = Normalize(vmin if vmin is not None else (finite.min() if len(finite) else 0.),
+                         vmax if vmax is not None else (finite.max() if len(finite) else 1.))
+    return values, None, norm, gene or continuous_obs
+
+
+def _scatter(ax, xy, colors, *, point_size=3, alpha=1., cmap='viridis', norm=None,
+             rasterized=True, na_color='#E0E0E0', scatter_kwargs=None):
+    import copy
+    import matplotlib.pyplot as plt
+    options = dict(s=point_size, alpha=alpha, edgecolors='none', rasterized=rasterized)
+    options.update(scatter_kwargs or {})
+    if norm is not None:
+        cmap = copy.copy(plt.get_cmap(cmap))
+        cmap.set_bad(na_color)
+        options.update(cmap=cmap, norm=norm, plotnonfinite=True)
+    return ax.scatter(*xy.T, c=colors, **options)
+
+
+def _spatial_axis(ax, limits, *, show_axes=False, invert_x=False, invert_y=False, title=None):
+    ax.set(aspect='equal', xlim=limits[0], ylim=limits[1])
+    ax.xaxis.set_inverted(invert_x)
+    ax.yaxis.set_inverted(invert_y)
+    if title is not None:
+        ax.set_title(title)
+    if show_axes:
+        ax.set_axis_on()
+        ax.set(xlabel='x', ylabel='y')
+    else:
+        ax.set_axis_off()
+
+
+def _legend(fig, colors, columns=5, loc='lower center', *, fontsize=8, adjust=False, bbox_to_anchor=None):
+    from matplotlib.lines import Line2D
+    if not colors:
+        return
+    if columns < 1:
+        raise ValueError('legend_columns must be positive.')
+    handles = [Line2D([], [], marker='o', color=c, linestyle='', label=k) for k,c in colors.items()]
+    fig.legend(handles=handles, loc=loc, ncol=min(columns, len(colors)), frameon=False,
+               fontsize=fontsize, bbox_to_anchor=bbox_to_anchor)
+    if adjust and loc == 'lower center':
+        fig.subplots_adjust(bottom=min(.45, .05+.045*((len(colors)+columns-1)//columns)))
+
+
+def _save_figure(fig, save, dpi=220):
+    if save is not None:
+        path = Path(save)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=dpi, bbox_inches='tight')
+    return fig
+
+
+def plot_spatial_panels(items, titles=None, *, spatial_key='spatial', label_key=None,
+                        gene=None, palette=None, point_size=3, figsize=None,
+                        alpha=1., invert_y=False, legend_columns=5, cmap='viridis',
+                        color=None, axes=None, ncols=None, dimensions=(0, 1),
+                        show_axes=False, show_legend=True, legend_loc='lower center',
+                        colorbar=True, category_order=None, na_color='#E0E0E0',
+                        layer=None, use_raw=False, vmin=None, vmax=None, norm=None,
+                        share_limits=True, xlim=None, ylim=None, invert_x=False,
+                        rasterized=True, scatter_kwargs=None, save=None, dpi=220):
+    """Draw one or more AnnData panels; return their live Matplotlib Figure.
+
+    ``color`` selects an obs column (categorical or numeric) or a gene. The
+    explicit ``label_key``/``gene`` arguments remain supported. With none,
+    draw an uncolored point cloud. Expression defaults to .X; layer and
+    use_raw are exclusive. All continuous panels share one normalization.
+    ``axes`` may be one Axes or an array matching the number of items.
+    Sizes are pt²; coordinate bounds use the input's units. Inputs, saved
+    palettes, global plotting styles and random state are never modified.
+    """
+    items = [items] if hasattr(items, 'obs') else list(items)
+    titles = [''] * len(items) if titles is None else list(titles)
+    if not items or len(titles) != len(items):
+        raise ValueError('Provide one title per dataset.')
+    if len(dimensions) != 2:
+        raise ValueError('Spatial panels require two dimensions.')
+    xy = [_coordinates(a, spatial_key, dimensions) for a in items]
+    values, colors, norm, color_label = _spatial_colors(items, label_key, gene, color, palette,
+        category_order, layer, use_raw, vmin, vmax, norm, na_color)
+    fig, flat, created = _axes_grid(len(items), axes, ncols, figsize)
+    shared = _bounds(xy)
+    for ax, coords, values_i, title in zip(flat, xy, values, titles):
+        artist = _scatter(ax, coords, values_i, point_size=point_size, alpha=alpha, cmap=cmap,
+                          norm=norm, rasterized=rasterized, na_color=na_color, scatter_kwargs=scatter_kwargs)
+        limits = shared if share_limits else _bounds([coords])
+        _spatial_axis(ax, (limits[0] if xlim is None else xlim, limits[1] if ylim is None else ylim), show_axes=show_axes,
+                      invert_x=invert_x, invert_y=invert_y, title=title)
+    if colors is None and colorbar:
+        fig.colorbar(artist, ax=list(flat), label=color_label, shrink=.7)
+    elif show_legend:
+        _legend(fig, colors, legend_columns, legend_loc, adjust=created)
+    return _save_figure(fig, save, dpi)
+
+
+def plot_slices(adata, generated, config=None, time=None, label_key=None, *, palette=None,
+                point_size=3, zoom_bounds=None, zoom_point_size=None, titles=None,
+                show_axes=True, show_legend=False, legend_columns=5, figsize=None,
+                source=None, target=None, slice_key=None, spatial_key=None, axes=None,
+                alpha=1., invert_y=False, gene=None, layer=None, use_raw=False,
+                cmap='viridis', vmin=None, vmax=None, norm=None, category_order=None,
+                na_color='#E0E0E0', rasterized=True, legend_loc='lower center', save=None, dpi=220):
+    """Plot two observed boundaries and a generated slice, optionally with a zoom.
+
+    Supply config as before, or source/target/slice_key directly. ``generated``
+    is a time-to-AnnData mapping. ``axes`` must contain 3 axes, or 6 with zoom.
+    Explicit save overrides the legacy config.outputs.figure_dir destination.
+    """
+    import numpy as np
+    from matplotlib.patches import Rectangle
+    source = source if source is not None else (config.task.source if config else None)
+    target = target if target is not None else (config.task.target if config else None)
+    slice_key = slice_key or (config.data.slice_key if config else None)
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    if source is None or target is None or slice_key is None or not generated:
+        raise ValueError('Provide source, target, slice_key and generated slices.')
+    time = min(generated, key=lambda t: abs(t-.5)) if time is None else time
+    values = adata.obs[slice_key].astype(str)
+    items = [adata[values == str(source)], generated[time], adata[values == str(target)]]
+    virtual_name = config.outputs.slice_name(time) if config else f't = {time:g}'
+    titles = [source, virtual_name, target] if titles is None else list(titles)
+    if len(titles) != 3:
+        raise ValueError('titles must contain source, virtual and target titles.')
     if zoom_bounds is not None:
         xmin, xmax, ymin, ymax = zoom_bounds
         if not (xmin < xmax and ymin < ymax):
-            raise ValueError("zoom_bounds must be (xmin, xmax, ymin, ymax) with increasing limits.")
-    labels, colors_by_label = [], {}
-    if label_key is not None:
-        labels = sorted(set(adata.obs[label_key].astype(str)) |
-                        set(generated[time].obs[label_key].astype(str)))
-        if isinstance(palette, str):
-            if palette != "merfish_class":
-                raise ValueError("The supported named palette is 'merfish_class'.")
-            for label in labels:
-                prefix = re.match(r"^(\d+)", label)
-                colors_by_label[label] = (_MERFISH_CLASS_COLORS.get(int(prefix.group(1)), "#333333")
-                                          if prefix else "#333333")
-            colors_by_label["Unknown"] = "#E0E0E0"
-        elif palette is not None:
-            colors_by_label = dict(palette)
-        else:
-            colors_by_label = dict(zip(labels, plt.cm.tab20.colors * (len(labels) // 20 + 1)))
-
+            raise ValueError('zoom_bounds must be increasing xmin, xmax, ymin, ymax.')
     rows = 2 if zoom_bounds is not None else 1
-    figure, axes = plt.subplots(
-        rows, 3, figsize=figsize or ((18, 10) if rows == 2 else (12, 4)),
-        squeeze=False, gridspec_kw={"height_ratios": [1.4, 1]} if rows == 2 else None)
-    all_xy = np.vstack([item.obsm[config.data.spatial_key][:, :2] for item in items])
-    lower, upper = all_xy.min(axis=0), all_xy.max(axis=0)
-    padding = np.maximum((upper - lower) * .05, 1e-6)
-    for column, (name, item) in enumerate(zip(names, items)):
-        coords = item.obsm[config.data.spatial_key]
-        colors = ([colors_by_label.get(value, "#333333") for value in item.obs[label_key].astype(str)]
-                  if label_key is not None else None)
-        axis = axes[0, column]
-        axis.scatter(coords[:, 0], coords[:, 1], s=point_size, c=colors, edgecolors="none")
-        axis.set(aspect="equal",
-                 xlim=(lower[0]-padding[0], upper[0]+padding[0]),
-                 ylim=(lower[1]-padding[1], upper[1]+padding[1]))
-        axis.set_title(name, fontsize=18 if rows == 2 else None,
-                       fontweight="bold" if rows == 2 else "normal")
-        if show_axes:
-            axis.set(xlabel="x", ylabel="y")
-        else:
-            axis.axis("off")
-        if zoom_bounds is not None:
-            axis.add_patch(Rectangle((xmin, ymin), xmax-xmin, ymax-ymin, linewidth=1.5,
-                                     edgecolor="black", facecolor="none", linestyle="--"))
-            zoom = axes[1, column]
-            zoom.scatter(coords[:, 0], coords[:, 1], c=colors, edgecolors="none",
-                         s=point_size if zoom_point_size is None else zoom_point_size)
-            zoom.set(xlim=(xmin, xmax), ylim=(ymin, ymax), aspect="equal")
+    created = axes is None
+    if created:
+        import matplotlib.pyplot as plt
+        fig, axes = plt.subplots(rows, 3, figsize=figsize or ((18,10) if rows == 2 else (12,4)),
+            squeeze=False, gridspec_kw={'height_ratios':[1.4,1]} if rows == 2 else None)
+    fig, flat, _ = _axes_grid(rows*3, axes)
+    palette = resolve_palette([adata, generated[time]], label_key, palette,
+        category_order=category_order, na_color=na_color) if label_key else palette
+    limits = _bounds([_coordinates(a, spatial_key) for a in items], .05)
+    kwargs = dict(spatial_key=spatial_key, label_key=label_key, gene=gene, palette=palette,
+        alpha=alpha, show_legend=False, invert_y=invert_y, layer=layer, use_raw=use_raw,
+        cmap=cmap, vmin=vmin, vmax=vmax, norm=norm, na_color=na_color, rasterized=rasterized)
+    plot_spatial_panels(items, titles, axes=flat[:3], point_size=point_size,
+        show_axes=show_axes, xlim=limits[0], ylim=limits[1], **kwargs)
+    if rows == 2:
+        plot_spatial_panels(items, axes=flat[3:], point_size=point_size if zoom_point_size is None else zoom_point_size,
+            show_axes=True, colorbar=False, xlim=(xmin,xmax), ylim=(ymin,ymax), **kwargs)
+        for ax, zoom in zip(flat[:3], flat[3:]):
+            ax.set_title(ax.get_title(), fontsize=18, fontweight='bold')
+            ax.add_patch(Rectangle((xmin,ymin), xmax-xmin,ymax-ymin, linewidth=1.5,
+                                  edgecolor='black', facecolor='none', linestyle='--'))
+            zoom.set(xlabel='', ylabel='')
             if not show_axes:
                 zoom.set(xticks=[], yticks=[])
             for spine in zoom.spines.values():
-                spine.set(linewidth=1.5, linestyle="--", color="black")
-    figure.tight_layout()
-    if show_legend and label_key is not None:
-        shown = sorted(set().union(*(set(item.obs[label_key].astype(str)) for item in items)))
-        if isinstance(palette, str) and palette == "merfish_class":
-            shown.sort(key=lambda label: (not bool(re.match(r"^0[14]", label)), label))
-        handles = [Line2D([], [], color=colors_by_label.get(label, "#333333"), marker="o",
-                          linestyle="None", markersize=6, label=label) for label in shown]
-        figure.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, .01),
-                      ncol=legend_columns, frameon=False, fontsize=10)
-        legend_rows = (len(shown) + legend_columns - 1) // legend_columns
-        figure.subplots_adjust(bottom=(.26 * legend_rows + .25) / figure.get_figheight())
-    if config.outputs.figure_dir is not None:
-        folder = config.resolve(config.outputs.figure_dir)
-        folder.mkdir(parents=True, exist_ok=True)
-        figure.savefig(folder / ("annotation_triplet.png" if label_key else "slice_triplet.png"),
-                       dpi=220, bbox_inches="tight")
-    return figure
+                spine.set(linewidth=1.5, linestyle='--', color='black')
+    if created:
+        fig.tight_layout()
+    if show_legend and label_key:
+        shown = set().union(*(set(_label_values(a.obs[label_key])) for a in items))
+        # Retain the manuscript's prominent IT/DG entries in the slice legend.
+        import re
+        ordered = sorted(shown, key=lambda x:(not bool(re.match(r'^0[14]',x)),x))
+        _legend(fig, {x:palette[x] for x in ordered}, legend_columns, legend_loc, fontsize=10,
+                bbox_to_anchor=(.5,.01) if legend_loc=='lower center' else None)
+        if created and legend_loc == 'lower center':
+            fig.subplots_adjust(bottom=(.26*((len(shown)+legend_columns-1)//legend_columns)+.25)/fig.get_figheight())
+    if save is None and config and config.outputs.figure_dir is not None:
+        save = config.resolve(config.outputs.figure_dir) / ('annotation_triplet.png' if label_key else 'slice_triplet.png')
+    return _save_figure(fig, save, dpi)
 
 
-def plot_repair(adata, generated, config, *, label_key=None, palette="xenium",
-                point_size=1, invert_y=True):
-    """Render density repair, optionally with the full four-panel annotation view."""
-    if label_key is not None:
-        return _plot_annotated_repair(adata, generated, config, label_key, palette, point_size, invert_y)
+def plot_repair(adata, generated, config=None, *, label_key=None, palette='xenium',
+                point_size=1, invert_y=True, spatial_key=None, mask_key=None,
+                density_image=None, extent=None, axes=None, figsize=None, titles=None,
+                alpha=1., show_axes=None, show_legend=False, legend_columns=5,
+                na_color='#E0E0E0', save=None, dpi=220):
+    """Compose observed cells, repaired density and generated cells on shared axes.
+
+    With labels, use the four-panel raw/masked/density/completed view; otherwise
+    use the three-panel view. Without config provide mask_key and density_image
+    (array or file), plus extent or adata.uns['rasterization_metadata'].
+    """
     import numpy as np
-    import matplotlib.pyplot as plt
     from PIL import Image
-    known = adata[~adata.obs[config.task.mask_key].to_numpy(dtype=bool)]
-    figure, axes = plt.subplots(1, 3, figsize=(12, 4))
-    for axis, cells, title in ((axes[0], known, "Observed cells"), (axes[2], generated, "Virtual cells")):
-        coords = cells.obsm[config.data.spatial_key]
-        axis.scatter(coords[:, 0], coords[:, 1], s=3)
-        axis.set(title=title, xlabel="x", ylabel="y", aspect="equal")
-    image = np.array(Image.open(config.resolve(config.repair.filled_image)).convert("L"))
-    meta = adata.uns["rasterization_metadata"]
-    extent = (meta["x_min"], meta["x_min"] + meta["w"] * meta["pixel_size"],
-              meta["y_min"], meta["y_min"] + meta["h"] * meta["pixel_size"])
-    axes[1].imshow(image, origin="lower", extent=extent, cmap="gray")
-    axes[1].set(title="Repaired density", xlabel="x", ylabel="y", aspect="equal")
-    for axis in axes:
-        axis.set_xlim(extent[:2])
-        axis.set_ylim(extent[2:])
-    figure.tight_layout()
-    if config.outputs.figure_dir is not None:
-        folder = config.resolve(config.outputs.figure_dir)
-        folder.mkdir(parents=True, exist_ok=True)
-        figure.savefig(folder / "density_repair.png", dpi=220)
-    return figure
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    mask_key = mask_key or (config.task.mask_key if config else None)
+    if mask_key is None:
+        raise ValueError('Provide mask_key or config.')
+    known = adata[~adata.obs[mask_key].to_numpy(dtype=bool)]
+    if density_image is None:
+        if config is None:
+            raise ValueError('Provide density_image or config.')
+        density_image = config.resolve(config.repair.filled_image)
+    if isinstance(density_image, (str, Path)):
+        with Image.open(density_image) as image:
+            density_image = np.asarray(image.convert('L'))
+    if extent is None:
+        meta = adata.uns['rasterization_metadata']
+        extent = (meta['x_min'],meta['x_min']+meta['w']*meta['pixel_size'],
+                  meta['y_min'],meta['y_min']+meta['h']*meta['pixel_size'])
+    annotated = label_key is not None
+    count = 4 if annotated else 3
+    fig, flat, created = _axes_grid(count, axes, figsize=figsize or ((16,6) if annotated else (12,4)))
+    titles = titles or (['Raw data','Masked data','Repaired density','STITCH'] if annotated else
+                        ['Observed cells','Repaired density','Virtual cells'])
+    if len(titles) != count:
+        raise ValueError('Provide one title per repair panel.')
+    show_axes = not annotated if show_axes is None else show_axes
+    colors = resolve_palette([adata, generated], label_key, palette, na_color=na_color) if annotated else None
+    if annotated:
+        # Preserve Xenium's cleaned numeric string labels without mutating inputs.
+        items = []
+        for item in (adata, known, generated):
+            import anndata as ad
+            view = ad.AnnData(obs=item.obs[[label_key]].copy(), obsm={spatial_key:item.obsm[spatial_key]})
+            view.obs[label_key] = _label_values(item.obs[label_key], clean=palette == 'xenium' if isinstance(palette,str) else False)
+            items.append(view)
+        xy = _coordinates(adata, spatial_key)
+        limits = ((xy[:,0].min(),xy[:,0].max()),(xy[:,1].min(),xy[:,1].max()))
+        panels = [(flat[0],items[0]),(flat[1],items[1]),(flat[3],items[1]),(flat[3],items[2])]
+        density_axis = flat[2]
+    else:
+        limits = (extent[:2], extent[2:])
+        panels = [(flat[0], known),(flat[2], generated)]
+        density_axis = flat[1]
+    for ax, item in panels:
+        plot_spatial_panels(item, spatial_key=spatial_key, label_key=label_key, palette=colors,
+            axes=ax, point_size=point_size, alpha=alpha, invert_y=invert_y, show_axes=show_axes,
+            show_legend=False, xlim=limits[0], ylim=limits[1], na_color=na_color)
+    density_axis.imshow(density_image, origin='lower', extent=extent, cmap='gray')
+    for ax, title in zip(flat, titles):
+        _spatial_axis(ax, limits, invert_y=invert_y, show_axes=show_axes, title=title)
+    if created:
+        fig.tight_layout()
+    if show_legend:
+        _legend(fig, colors, legend_columns, adjust=created)
+    if save is None and config and getattr(getattr(config, 'outputs', None), 'figure_dir', None) is not None:
+        save = config.resolve(config.outputs.figure_dir) / 'density_repair.png'
+    return _save_figure(fig, save, dpi)
+
+
+def plot_annotation_slices(adata, config=None, slice_names=None, output_path=None, title='',
+                           label_key=None, *, slice_key=None, spatial_key=None, **kwargs):
+    """Slice-panel adapter; return Figure, or Path for a legacy output_path call."""
+    import matplotlib.pyplot as plt
+    slice_key = slice_key or (config.data.slice_key if config else None)
+    label_key = label_key or (config.data.label_key if config else None)
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    if slice_key is None or slice_names is None:
+        raise ValueError('Provide slice_key and slice_names.')
+    items = [adata[adata.obs[slice_key].astype(str) == str(s)] for s in slice_names]
+    if 'palette' not in kwargs:
+        kwargs['palette'] = resolve_palette(adata, label_key) if label_key else None
+    kwargs.setdefault('show_legend', False)
+    kwargs.setdefault('alpha', .85)
+    fig = plot_spatial_panels(items, list(map(str,slice_names)), spatial_key=spatial_key, label_key=label_key, **kwargs)
+    fig.suptitle(title)
+    if output_path is not None:
+        _save_figure(fig, output_path)
+        plt.close(fig)
+        return Path(output_path)
+    return fig
+
+
+def plot_annotation_comparison(real, virtual, config=None, label_key=None, output_path=None, *, spatial_key=None, **kwargs):
+    """Compare observed/generated annotations using the shared spatial renderer."""
+    import matplotlib.pyplot as plt
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    label_key = label_key or (config.data.label_key if config else None)
+    kwargs.setdefault('point_size', 4)
+    kwargs.setdefault('alpha', .85)
+    kwargs.setdefault('show_axes', True)
+    kwargs.setdefault('show_legend', False)
+    fig = plot_spatial_panels([real, virtual], [f'Real: true annotation, n={real.n_obs}',
+        f'Virtual: predicted annotation, n={virtual.n_obs}'], spatial_key=spatial_key, label_key=label_key, **kwargs)
+    if output_path is not None:
+        _save_figure(fig, output_path)
+        plt.close(fig)
+        return Path(output_path)
+    return fig
+
+
+def compute_latent_umap(adata, *, latent_key='latent', neighbors=9, random_state=0,
+                        min_dist=.5, spread=1., embedding_key='X_umap'):
+    """Compute a UMAP on a copy; never alter the input AnnData or global seed."""
+    import scanpy as sc
+    result = adata.copy()
+    sc.pp.neighbors(result, n_neighbors=neighbors, use_rep=latent_key, random_state=random_state)
+    sc.tl.umap(result, min_dist=min_dist, spread=spread, random_state=random_state)
+    if embedding_key != 'X_umap':
+        result.obsm[embedding_key] = result.obsm['X_umap'].copy()
+    return result
+
+
+def plot_latent_umap(adata, *, slice_key, latent_key='latent', slice_names=None, titles=None,
+                     neighbors=9, point_size=50, palette=None, embedding_key='X_umap',
+                     recompute=False, random_state=0, min_dist=.5, spread=1., axes=None,
+                     figsize=(8,7), alpha=1., save=None, dpi=220):
+    """Return (Figure, AnnData), reusing a saved embedding unless recompute=True.
+
+    If embedding_key is absent, compute on the selected slices for compatibility.
+    For plotting arbitrary annotations on an embedding use plot_spatial_panels
+    with spatial_key=embedding_key. Use compute_latent_umap for explicit compute.
+    """
+    import pandas as pd
+    names = list(adata.obs[slice_key].astype(str).unique()) if slice_names is None else list(map(str,slice_names))
+    titles = names if titles is None else list(titles)
+    if len(titles) != len(names) or len(set(titles)) != len(titles):
+        raise ValueError('Provide a distinct title for each selected slice.')
+    subset = adata[adata.obs[slice_key].astype(str).isin(names)].copy()
+    if subset.n_obs == 0:
+        raise ValueError('No cells match slice_names.')
+    if recompute or embedding_key not in subset.obsm:
+        subset = compute_latent_umap(subset, latent_key=latent_key, neighbors=neighbors,
+            random_state=random_state, min_dist=min_dist, spread=spread, embedding_key=embedding_key)
+    subset.obs['Slice_Label'] = pd.Categorical(subset.obs[slice_key].astype(str).map(dict(zip(names,titles))),
+                                              categories=titles, ordered=True)
+    if palette is None:
+        import matplotlib.pyplot as plt
+        palette = list(plt.get_cmap('tab10').colors)
+        if len(titles) > len(palette):
+            palette = 'tab20'
+    limits = _bounds([_coordinates(subset,embedding_key)],.05)
+    fig = plot_spatial_panels(subset, spatial_key=embedding_key, label_key='Slice_Label',
+        palette=palette, point_size=point_size, alpha=alpha, axes=axes, figsize=figsize,
+        show_legend=False,xlim=limits[0],ylim=limits[1])
+    colors = resolve_palette(subset, 'Slice_Label', palette)
+    from matplotlib.lines import Line2D
+    handles = [Line2D([],[],marker='o',linestyle='',color=colors[x],label=x) for x in titles]
+    import numpy as np
+    axis = fig.axes[0] if axes is None else np.asarray(axes,dtype=object).ravel()[0]
+    axis.legend(handles=handles, loc='center left', bbox_to_anchor=(1, .5), frameon=False)
+    return _save_figure(fig, save, dpi), subset
 
 
 def _positive_min_gap(summary) -> float:
@@ -164,13 +546,15 @@ def _positive_min_gap(summary) -> float:
 
 def plot_z_axis_slice_spacing(
     summary,
-    output_path: Path,
+    output_path: Path | None = None,
     title: str | None = None,
-) -> Path:
+    *, axes=None, save=None, dpi=220,
+):
+    """Plot slice spacing; optional output_path preserves the legacy Path return."""
     import matplotlib.pyplot as plt
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig, ax = plt.subplots(figsize=(max(10.0, 0.7 * len(summary)), 4.8))
+    fig, flat, created = _axes_grid(1, axes, figsize=(max(10.0, 0.7 * len(summary)), 4.8))
+    ax = flat[0]
     colors = ["#d62728" if is_sparse else "#1f77b4" for is_sparse in summary["is_sparse"]]
     z_values = summary["z_median"].tolist()
 
@@ -197,23 +581,28 @@ def plot_z_axis_slice_spacing(
     ax.set_ylim(-0.45, 0.55)
     for spine_name in ("left", "right", "top"):
         ax.spines[spine_name].set_visible(False)
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=220)
-    plt.close(fig)
-    return output_path
+    if created:
+        fig.tight_layout()
+    _save_figure(fig, save if save is not None else output_path, dpi)
+    if output_path is not None:
+        plt.close(fig)
+        return Path(output_path)
+    return fig
 
 
 def plot_z_axis_cell_counts(
     summary,
-    output_path: Path,
+    output_path: Path | None = None,
     title: str | None = None,
-) -> Path:
+    *, axes=None, save=None, dpi=220,
+):
+    """Plot cell counts; optional output_path preserves the legacy Path return."""
     import matplotlib.pyplot as plt
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     bar_width = max(_positive_min_gap(summary) * 0.55, 0.1)
     colors = ["#d62728" if is_sparse else "#4c78a8" for is_sparse in summary["is_sparse"]]
-    fig, ax = plt.subplots(figsize=(max(10.0, 0.7 * len(summary)), 5.2))
+    fig, flat, created = _axes_grid(1, axes, figsize=(max(10.0, 0.7 * len(summary)), 5.2))
+    ax = flat[0]
     ax.bar(summary["z_median"], summary["n_cells"], width=bar_width, color=colors, alpha=0.85)
     ax.plot(summary["z_median"], summary["n_cells"], color="#333333", linewidth=1.0, alpha=0.5)
 
@@ -228,460 +617,333 @@ def plot_z_axis_cell_counts(
     ax.set_xlabel("Z coordinate median per slice")
     ax.set_ylabel("Cell count")
     ax.legend(loc="best", frameon=False)
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=220)
-    plt.close(fig)
-    return output_path
-
-
-def plot_annotation_slices(
-    adata,
-    config,
-    slice_names: Sequence[str],
-    output_path: Path,
-    title: str,
-    label_key: str | None = None,
-) -> Path:
-    import matplotlib.pyplot as plt
-    import pandas as pd
-
-    label_key = label_key or config.data.label_key
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    labels = sorted(adata.obs[label_key].astype(str).unique().tolist()) if label_key in adata.obs else []
-    palette = dict(zip(labels, plt.cm.tab20.colors * ((len(labels) // 20) + 1)))
-    fig, axes = plt.subplots(1, len(slice_names), figsize=(5 * len(slice_names), 5), squeeze=False)
-    slice_values = adata.obs[config.data.slice_key].astype(str)
-    for ax, slice_name in zip(axes[0], slice_names):
-        sub = adata[slice_values == slice_name]
-        if sub.n_obs == 0:
-            ax.set_title(f"{slice_name}\nmissing")
-            ax.axis("off")
-            continue
-        coords = sub.obsm[config.data.spatial_key][:, :2]
-        if label_key in sub.obs:
-            colors = pd.Series(sub.obs[label_key].astype(str)).map(palette).tolist()
-        else:
-            colors = "tab:blue"
-        ax.scatter(coords[:, 0], coords[:, 1], s=3, c=colors, linewidths=0, alpha=0.85)
-        ax.set_title(slice_name)
-        ax.set_aspect("equal", adjustable="box")
-        ax.set_xticks([])
-        ax.set_yticks([])
-    fig.suptitle(title)
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=220)
-    plt.close(fig)
-    return output_path
-
-
-def plot_annotation_comparison(real, virtual, config, label_key, output_path):
-    """Plot observed and generated cells with one label palette and XY limits."""
-    import numpy as np
-    import matplotlib.pyplot as plt
-    labels = sorted(set(real.obs[label_key].astype(str)) | set(virtual.obs[label_key].astype(str)))
-    palette = dict(zip(labels, plt.cm.tab20.colors * (len(labels) // 20 + 1)))
-    real_xy, virtual_xy = [item.obsm[config.data.spatial_key][:, :2] for item in (real, virtual)]
-    all_xy = np.vstack([real_xy, virtual_xy])
-    lower, upper = all_xy.min(axis=0), all_xy.max(axis=0)
-    padding = np.maximum((upper - lower) * .03, 1e-6)
-    figure, axes = plt.subplots(1, 2, figsize=(12, 5), sharex=True, sharey=True)
-    for axis, item, xy, title in zip(axes, (real, virtual), (real_xy, virtual_xy),
-                                   ("Real: true annotation", "Virtual: predicted annotation")):
-        colors = [palette[label] for label in item.obs[label_key].astype(str)]
-        axis.scatter(xy[:, 0], xy[:, 1], s=4, c=colors, linewidths=0, alpha=.85)
-        axis.set(title=f"{title}, n={item.n_obs}", xlabel="x", ylabel="y", aspect="equal",
-                 xlim=(lower[0]-padding[0], upper[0]+padding[0]),
-                 ylim=(lower[1]-padding[1], upper[1]+padding[1]))
-    figure.tight_layout()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(output_path, dpi=220, bbox_inches="tight")
-    plt.close(figure)
-    return output_path
-
-
-def _panel_colors(labels, palette=None):
-    import re
-    import matplotlib.pyplot as plt
-    labels = sorted(set(map(str, labels)))
-    if palette == "xenium":
-        from scanpy.plotting import palettes
-        source = palettes.vega_20_scanpy if len(labels) <= 20 else palettes.godsnot_102
-        return dict(zip(labels, source))
-    if palette == "merfish_class":
-        return {label: _MERFISH_CLASS_COLORS.get(int(re.match(r"^(\d+)", label).group(1)), "#333333")
-                if re.match(r"^(\d+)", label) else "#333333" for label in labels}
-    if isinstance(palette, dict):
-        return {label: palette.get(label, "#333333") for label in labels}
-    cmap = plt.get_cmap("tab20", max(len(labels), 1))
-    return {label: cmap(i) for i, label in enumerate(labels)}
-
-
-def plot_spatial_panels(items, titles, *, spatial_key="spatial", label_key=None,
-                        gene=None, palette=None, point_size=3, figsize=None,
-                        alpha=1., invert_y=False, legend_columns=5, cmap="viridis"):
-    """Draw observed/generated AnnData on shared axes and color scales.
-
-    ``palette`` maps annotation labels to colors; ``cmap`` sets the gene-expression colormap.
-    """
-    import numpy as np
-    import scipy.sparse as sp
-    import matplotlib.pyplot as plt
-    from matplotlib.lines import Line2D
-    if len(items) != len(titles) or not items:
-        raise ValueError("Provide one title per nonempty list of datasets.")
-    if (gene is None) == (label_key is None):
-        raise ValueError("Choose either gene or label_key.")
-    xy = [np.asarray(a.obsm[spatial_key])[:, :2] for a in items]
-    bounds = np.concatenate(xy)
-    lo, hi = bounds.min(0), bounds.max(0)
-    pad = np.maximum((hi-lo)*.03, 1e-6)
-    figure, axes = plt.subplots(1, len(items), figsize=figsize or (4*len(items), 5), squeeze=False)
-    if gene is not None:
-        values = [a[:, [gene]].X for a in items]
-        values = [(v.toarray() if sp.issparse(v) else np.asarray(v)).ravel() for v in values]
-        vmin, vmax = min(v.min() for v in values), max(v.max() for v in values)
-    else:
-        colors = _panel_colors([v for a in items for v in a.obs[label_key].astype(str)], palette)
-    for i, (a, coords, title) in enumerate(zip(items, xy, titles)):
-        ax = axes[0, i]
-        if gene is not None:
-            points = ax.scatter(*coords.T, c=values[i], s=point_size, cmap=cmap, vmin=vmin, vmax=vmax, edgecolors="none")
-        else:
-            ax.scatter(*coords.T, c=[colors[v] for v in a.obs[label_key].astype(str)], s=point_size, alpha=alpha, edgecolors="none", rasterized=True)
-        ax.set(title=title, aspect="equal", xlim=(lo[0]-pad[0],hi[0]+pad[0]), ylim=(lo[1]-pad[1],hi[1]+pad[1]))
-        if invert_y:
-            ax.invert_yaxis()
-        ax.axis("off")
-    if gene is not None:
-        figure.colorbar(points, ax=list(axes[0]), label=gene, shrink=.7)
-    else:
-        handles = [Line2D([], [], marker="o", color=c, linestyle="", label=k) for k,c in colors.items()]
-        figure.legend(handles=handles, loc="lower center", ncol=min(legend_columns, len(colors)), frameon=False, fontsize=8)
-        figure.subplots_adjust(bottom=min(.45, .05+.045*((len(colors)+legend_columns-1)//legend_columns)))
-    return figure
-
-
-def _plot_annotated_repair(adata, generated, config, label_key, palette, point_size, invert_y):
-    # plot_context_cells.py uses cleaned string categories: 1, 10, 11, ..., 2.
-    import numpy as np
-    import matplotlib.pyplot as plt
-    from PIL import Image
-    known = adata[~adata.obs[config.task.mask_key].to_numpy(dtype=bool)]
-    def labels(item):
-        return item.obs[label_key].astype(str).str.replace(r"\.0$", "", regex=True).replace("nan", "Unknown")
-    colors = _panel_colors(labels(adata), palette)
-    if not set(labels(generated)) <= colors.keys():
-        raise ValueError("Generated labels are missing from the reference palette.")
-    fig, axes = plt.subplots(1, 4, figsize=(16,6), sharex=True, sharey=True)
-    for ax, item, title in [(axes[0],adata,"Raw data"),(axes[1],known,"Masked data")]:
-        ax.scatter(*item.obsm[config.data.spatial_key][:,:2].T,c=[colors[x] for x in labels(item)],s=point_size,linewidths=0,rasterized=True)
-        ax.set(title=title,aspect="equal")
-    meta = adata.uns["rasterization_metadata"]
-    extent = (meta["x_min"],meta["x_min"]+meta["w"]*meta["pixel_size"],meta["y_min"],meta["y_min"]+meta["h"]*meta["pixel_size"])
-    axes[2].imshow(Image.open(config.resolve(config.repair.filled_image)).convert("L"),cmap="gray",origin="lower",extent=extent)
-    axes[2].set(title="Repaired density",aspect="equal")
-    for item in (known,generated):
-        axes[3].scatter(*item.obsm[config.data.spatial_key][:,:2].T,c=[colors[x] for x in labels(item)],s=point_size,linewidths=0,rasterized=True)
-    axes[3].set(title="STITCH",aspect="equal")
-    coords = adata.obsm[config.data.spatial_key]
-    for ax in axes:
-        ax.set_xlim(coords[:,0].min(),coords[:,0].max())
-        ax.set_ylim((coords[:,1].max(),coords[:,1].min()) if invert_y else (coords[:,1].min(),coords[:,1].max()))
-        ax.axis("off")
-    fig.tight_layout()
+    if created:
+        fig.tight_layout()
+    _save_figure(fig, save if save is not None else output_path, dpi)
+    if output_path is not None:
+        plt.close(fig)
+        return Path(output_path)
     return fig
 
 
-def plot_latent_umap(adata, *, slice_key, latent_key, slice_names, titles=None,
-                     neighbors=9, point_size=50, palette=None):
-    """Embed selected slices and return the figure and AnnData with UMAP coordinates."""
-    import scanpy as sc
-    import matplotlib.pyplot as plt
-    subset = adata[adata.obs[slice_key].astype(str).isin(slice_names)].copy()
-    titles = slice_names if titles is None else titles
-    sc.pp.neighbors(subset, n_neighbors=neighbors, use_rep=latent_key)
-    sc.tl.umap(subset)
-    subset.obs['Slice_Label'] = subset.obs[slice_key].astype(str).map(dict(zip(slice_names,titles))).astype('category')
-    subset.obs['Slice_Label'] = subset.obs['Slice_Label'].cat.set_categories(titles,ordered=True)
-    fig, ax = plt.subplots(figsize=(8,7))
-    sc.pl.umap(subset,color='Slice_Label',ax=ax,show=False,title='',palette=palette or ['#1f77b4','#ff7f0e','#2ca02c'],size=point_size,frameon=False,legend_loc='right margin')
-    return fig, subset
 
 
-def plot_atlas_sections(chunk_paths, config, *, thickness=.03, max_points_per_chunk=40000):
-    """Return the original atlas overview and three anatomical digital sections.
 
-    Uses coordinate-only reads, anatomical colors, and the manuscript renderer
-    from plot_3d_mouse.ipynb. No image files are written.
-    """
-    # Original plot_3d_mouse.ipynb: 3D atlas and digital-section rendering.
-    # Only input paths, coordinate-only H5AD loading and inline output are adapted.
-    import gc, re
-    from types import SimpleNamespace
+
+
+
+
+
+
+
+
+def _atlas_draw_box_frame(ax, x_min, x_max, y_min, y_max, z_min, z_max, color='#B8B8B8', lw=0.8, alpha=0.35):
+    import numpy as np
+    corners = np.array([[x_min, y_min, z_min], [x_max, y_min, z_min], [x_max, y_max, z_min], [x_min, y_max, z_min], [x_min, y_min, z_max], [x_max, y_min, z_max], [x_max, y_max, z_max], [x_min, y_max, z_max]])
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
+    for (i, j) in edges:
+        ax.plot([corners[i, 0], corners[j, 0]], [corners[i, 1], corners[j, 1]], [corners[i, 2], corners[j, 2]], color=color, linewidth=lw, alpha=alpha, solid_capstyle='round')
+
+
+def _atlas_draw_section_plane(ax, plane, position, x_min, x_max, y_min, y_max, z_min, z_max, color, alpha=0.1, lw=1.4):
+    import numpy as np
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    plane = plane.lower()
+    if plane == 'sagittal':
+        verts = [[(position, y_min, z_min), (position, y_max, z_min), (position, y_max, z_max), (position, y_min, z_max)]]
+        frame = np.array(verts[0] + [verts[0][0]])
+    elif plane == 'horizontal':
+        verts = [[(x_min, position, z_min), (x_max, position, z_min), (x_max, position, z_max), (x_min, position, z_max)]]
+        frame = np.array(verts[0] + [verts[0][0]])
+    elif plane == 'coronal':
+        verts = [[(x_min, y_min, position), (x_max, y_min, position), (x_max, y_max, position), (x_min, y_max, position)]]
+        frame = np.array(verts[0] + [verts[0][0]])
+    else:
+        raise ValueError(f'Unknown plane: {plane}')
+    poly = Poly3DCollection(verts, facecolors=color, edgecolors='none', alpha=alpha, zorder=3)
+    ax.add_collection3d(poly)
+    ax.plot(frame[:, 0], frame[:, 1], frame[:, 2], color=color, linewidth=lw, alpha=1.0, zorder=100, solid_capstyle='round', solid_joinstyle='round')
+
+
+def _atlas_annotate_section(ax, plane, position, label, color, x_min, x_max, y_min, y_max, z_min, z_max, xytext):
+    import numpy as np
+    from mpl_toolkits.mplot3d import proj3d
+    plane = plane.lower()
+    if plane == 'sagittal':
+        target = np.array([position, y_max, 0.5 * (z_min + z_max)])
+    elif plane == 'horizontal':
+        target = np.array([x_max, position, 0.5 * (z_min + z_max)])
+    elif plane == 'coronal':
+        target = np.array([x_max, 0.5 * (y_min + y_max), position])
+    else:
+        raise ValueError(f'Unknown plane: {plane}')
+    (x2, y2, _) = proj3d.proj_transform(target[0], target[1], target[2], ax.get_proj())
+    ax.annotate(label, xy=(x2, y2), xycoords='data', xytext=xytext, textcoords='axes fraction', arrowprops=dict(arrowstyle='-|>', lw=1.5, color=color, shrinkA=0, shrinkB=4, mutation_scale=12), fontsize=11, fontweight='bold', ha='left', va='center', color=color, annotation_clip=False, zorder=10000)
+
+
+_ATLAS_PLANES = {'sagittal': (0, (2, 1)), 'horizontal': (1, (0, 2)), 'coronal': (2, (0, 1))}
+
+
+def _atlas_chunks(data, spatial_key, label_key):
+    """Yield coordinates/observations, opening each file only once and never X."""
+    import anndata as ad
     import h5py
     from anndata.io import read_elem
+    if hasattr(data, 'obs'):
+        yield data
+        return
+    paths = [data] if isinstance(data, (str, Path)) else data
+    for path in paths:
+        with h5py.File(path, 'r') as handle:
+            obs = read_elem(handle['obs'])
+            coords = read_elem(handle['obsm'][spatial_key])
+            color_key = f'{label_key}_colors'
+            uns = {color_key:read_elem(handle['uns'][color_key])} if 'uns' in handle and color_key in handle['uns'] else {}
+        if label_key not in obs:
+            raise KeyError(f'{path}: missing annotation column {label_key!r}')
+        yield ad.AnnData(obs=obs, obsm={spatial_key: coords}, uns=uns)
+
+
+def load_atlas_coordinates(chunk_paths, config=None, *, spatial_key=None, label_key=None):
+    """Load coordinate-only AnnData from saved chunks; preserve available obs columns.
+
+    No expression matrices are loaded. This explicit loader is useful for repeated
+    styling. For large atlases pass chunk paths directly to plot_atlas_sections
+    instead, which samples the overview and retains only requested section points.
+    """
+    import anndata as ad
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    label_key = label_key or (config.data.label_key if config else 'class')
+    chunks = list(_atlas_chunks(chunk_paths, spatial_key, label_key))
+    if not chunks:
+        raise ValueError('Provide at least one atlas chunk.')
+    colors = resolve_palette(chunks,label_key)
+    result = ad.concat(chunks, join='outer', index_unique='-')
+    result.uns[f'{label_key}_colors'] = colors
+    return result
+
+
+def _section_specs(positions, planes, flip_x=None, flip_y=None):
+    planes = [str(p).lower() for p in planes]
+    if len(positions) != len(planes) or not planes:
+        raise ValueError('Provide one position per anatomical plane.')
+    flip_x = [p == 'sagittal' for p in planes] if flip_x is None else list(flip_x)
+    flip_y = [p == 'horizontal' for p in planes] if flip_y is None else list(flip_y)
+    if len(flip_x) != len(planes) or len(flip_y) != len(planes):
+        raise ValueError('Provide one flip_x/flip_y flag per section.')
+    specs = []
+    for i, (plane, position) in enumerate(zip(planes, positions)):
+        if plane not in _ATLAS_PLANES:
+            raise ValueError(f'Unknown plane {plane!r}; choose from {list(_ATLAS_PLANES)}.')
+        axis, dims = _ATLAS_PLANES[plane]
+        specs.append(dict(plane=plane, position=float(position), axis=axis, dimensions=dims,
+                          flip_x=flip_x[i], flip_y=flip_y[i]))
+    return specs
+
+
+def _prepare_atlas(data, spatial_key, label_key, specs, thickness, max_points, random_state):
+    import anndata as ad
+    import numpy as np
+    import pandas as pd
+    if thickness <= 0 or not np.isfinite(thickness):
+        raise ValueError('thickness must be finite and positive.')
+    if max_points is not None and (int(max_points) != max_points or max_points < 0):
+        raise ValueError('max_points_per_chunk must be a nonnegative integer or None.')
+    rng = np.random.default_rng(random_state)
+    overview_coords, overview_labels, label_sources = [], [], []
+    section_coords, section_labels = [[] for _ in specs], [[] for _ in specs]
+    chunks = 0
+    for item in _atlas_chunks(data, spatial_key, label_key):
+        coords = _coordinates(item, spatial_key, (0,1,2))
+        labels = _label_values(item.obs[label_key])
+        # Keep only a tiny category universe and saved color metadata per chunk.
+        categories = item.obs[label_key].drop_duplicates()
+        label_sources.append(ad.AnnData(obs=categories.to_frame(), uns={
+            k:v for k,v in item.uns.items() if k == f'{label_key}_colors'}))
+        idx = rng.choice(len(coords), size=int(max_points), replace=False) if max_points is not None and len(coords) > max_points else slice(None)
+        overview_coords.append(coords[idx]); overview_labels.append(labels[idx])
+        for i, spec in enumerate(specs):
+            mask = np.abs(coords[:,spec['axis']]-spec['position']) <= thickness/2
+            section_coords[i].append(coords[mask]); section_labels[i].append(labels[mask])
+        chunks += 1
+    if not chunks:
+        raise ValueError('Provide at least one atlas chunk.')
+    def point_data(coords, labels):
+        values = np.concatenate(labels)
+        obs = pd.DataFrame({label_key: values}, index=[str(i) for i in range(len(values))])
+        return ad.AnnData(obs=obs, obsm={spatial_key: np.concatenate(coords)})
+    return point_data(overview_coords, overview_labels), [point_data(c,l) for c,l in zip(section_coords,section_labels)], label_sources
+
+
+def _atlas_overview(overview, spatial_key, label_key, colors, specs, *, ax=None,
+                     figsize=(9.2,7.6), point_size=1.2, alpha=.55, elevation=22,
+                     azimuth=-58, title='Mouse Brain 3D Reconstruction', panel_label='a'):
     import numpy as np
     import matplotlib.pyplot as plt
-    from tqdm.auto import tqdm
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-    from mpl_toolkits.mplot3d import proj3d
-
-    spatial_key, label_col = config.data.spatial_key, config.data.label_key
-    final_chunk_files = chunk_paths
-    def _atlas_read_coordinates(file):
-        with h5py.File(file,'r') as f:
-            return SimpleNamespace(obs=read_elem(f['obs']), obsm={spatial_key:read_elem(f['obsm'][spatial_key])})
-    def _atlas_build_global_label_color_map(chunk_files, color_col):
-        all_labels = set()
-        for file in tqdm(chunk_files, desc='Building global color map', leave=False):
-            adata = _atlas_read_coordinates(file)
-            if color_col in adata.obs:
-                all_labels.update(adata.obs[color_col].astype(str).unique())
-            del adata
-            gc.collect()
-        sorted_labels = sorted(list(all_labels))
-        prefix_color_map = {1: '#4DB6AC', 2: '#26A69A', 3: '#AED581', 5: '#FFCC80', 6: '#4CAF50', 4: '#6200EA', 8: '#1E90FF', 9: '#00BFFF', 10: '#00BCD4', 11: '#0097A7', 13: '#4169E1', 12: '#FF69B4', 14: '#FF1493', 15: '#DC143C', 16: '#C71585', 17: '#DAA520', 18: '#FFD700', 25: '#FFFF00', 19: '#8B4513', 20: '#CD853F', 21: '#A0522D', 22: '#BC8F8F', 23: '#BA55D3', 24: '#DDA0DD', 26: '#9370DB', 27: '#6A5ACD', 28: '#6B8E23', 29: '#556B2F', 30: '#FFCDD2', 31: '#F8BBD0', 32: '#FCE4EC', 33: '#FF8A80', 34: '#FFF0F5'}
-        label_color_map = {}
-        fallback_colors = plt.get_cmap('tab20').colors
-        for (idx, lbl) in enumerate(sorted_labels):
-            match = re.match('^(\\d+)', lbl)
-            if match:
-                prefix_num = int(match.group(1))
-                if prefix_num in prefix_color_map:
-                    label_color_map[lbl] = prefix_color_map[prefix_num]
-                else:
-                    label_color_map[lbl] = '#333333'
-            else:
-                c = fallback_colors[idx % 20]
-                label_color_map[lbl] = '#%02x%02x%02x' % (int(c[0] * 255), int(c[1] * 255), int(c[2] * 255))
-        return label_color_map
-
-    def _atlas_collect_3d_points_from_chunks(chunk_files, color_col, spatial_key, label_color_map, max_points_per_chunk=max_points_per_chunk, random_seed=0):
-        rng = np.random.default_rng(random_seed)
-        coords_all = []
-        labels_all = []
-        colors_all = []
-        for file in tqdm(chunk_files, desc='Loading 3D chunks', leave=False):
-            adata = _atlas_read_coordinates(file)
-            if spatial_key not in adata.obsm:
-                del adata
-                gc.collect()
-                continue
-            if color_col not in adata.obs:
-                del adata
-                gc.collect()
-                continue
-            coords = np.asarray(adata.obsm[spatial_key][:, :3])
-            labels = adata.obs[color_col].astype(str).to_numpy()
-            n = coords.shape[0]
-            if max_points_per_chunk is not None and n > max_points_per_chunk:
-                idx = rng.choice(n, size=max_points_per_chunk, replace=False)
-                coords = coords[idx]
-                labels = labels[idx]
-            colors = [label_color_map.get(lbl, '#333333') for lbl in labels]
-            coords_all.append(coords)
-            labels_all.append(labels)
-            colors_all.extend(colors)
-            del adata
-            del coords
-            del labels
-            gc.collect()
-        coords_all = np.vstack(coords_all)
-        labels_all = np.concatenate(labels_all)
-        colors_all = np.array(colors_all)
-        return (coords_all, labels_all, colors_all)
-
-    def _atlas_draw_box_frame(ax, x_min, x_max, y_min, y_max, z_min, z_max, color='#B8B8B8', lw=0.8, alpha=0.35):
-        corners = np.array([[x_min, y_min, z_min], [x_max, y_min, z_min], [x_max, y_max, z_min], [x_min, y_max, z_min], [x_min, y_min, z_max], [x_max, y_min, z_max], [x_max, y_max, z_max], [x_min, y_max, z_max]])
-        edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
-        for (i, j) in edges:
-            ax.plot([corners[i, 0], corners[j, 0]], [corners[i, 1], corners[j, 1]], [corners[i, 2], corners[j, 2]], color=color, linewidth=lw, alpha=alpha, solid_capstyle='round')
-
-    def _atlas_draw_section_plane(ax, plane, position, x_min, x_max, y_min, y_max, z_min, z_max, color, alpha=0.1, lw=1.4):
-        plane = plane.lower()
-        if plane == 'sagittal':
-            verts = [[(position, y_min, z_min), (position, y_max, z_min), (position, y_max, z_max), (position, y_min, z_max)]]
-            frame = np.array(verts[0] + [verts[0][0]])
-        elif plane == 'horizontal':
-            verts = [[(x_min, position, z_min), (x_max, position, z_min), (x_max, position, z_max), (x_min, position, z_max)]]
-            frame = np.array(verts[0] + [verts[0][0]])
-        elif plane == 'coronal':
-            verts = [[(x_min, y_min, position), (x_max, y_min, position), (x_max, y_max, position), (x_min, y_max, position)]]
-            frame = np.array(verts[0] + [verts[0][0]])
-        else:
-            raise ValueError(f'Unknown plane: {plane}')
-        poly = Poly3DCollection(verts, facecolors=color, edgecolors='none', alpha=alpha, zorder=3)
-        ax.add_collection3d(poly)
-        ax.plot(frame[:, 0], frame[:, 1], frame[:, 2], color=color, linewidth=lw, alpha=1.0, zorder=100, solid_capstyle='round', solid_joinstyle='round')
-
-    def _atlas_annotate_section(ax, plane, position, label, color, x_min, x_max, y_min, y_max, z_min, z_max, xytext):
-        plane = plane.lower()
-        if plane == 'sagittal':
-            target = np.array([position, y_max, 0.5 * (z_min + z_max)])
-        elif plane == 'horizontal':
-            target = np.array([x_max, position, 0.5 * (z_min + z_max)])
-        elif plane == 'coronal':
-            target = np.array([x_max, 0.5 * (y_min + y_max), position])
-        else:
-            raise ValueError(f'Unknown plane: {plane}')
-        (x2, y2, _) = proj3d.proj_transform(target[0], target[1], target[2], ax.get_proj())
-        ax.annotate(label, xy=(x2, y2), xycoords='data', xytext=xytext, textcoords='axes fraction', arrowprops=dict(arrowstyle='-|>', lw=1.5, color=color, shrinkA=0, shrinkB=4, mutation_scale=12), fontsize=11, fontweight='bold', ha='left', va='center', color=color, annotation_clip=False, zorder=10000)
-
-    def _atlas_extract_section_points(chunk_files, plane, position, thickness_d, color_col, spatial_key):
-        plane = plane.lower()
-        if plane == 'sagittal':
-            cut_axis = 0
-            plot_x_axis = 2
-            plot_y_axis = 1
-        elif plane == 'horizontal':
-            cut_axis = 1
-            plot_x_axis = 0
-            plot_y_axis = 2
-        elif plane == 'coronal':
-            cut_axis = 2
-            plot_x_axis = 0
-            plot_y_axis = 1
-        else:
-            raise ValueError(f'Unknown plane: {plane}')
-        half_d = thickness_d / 2.0
-        coords_list = []
-        labels_list = []
-        for file in tqdm(chunk_files, desc=f'Extracting {plane} section', leave=False):
-            adata = _atlas_read_coordinates(file)
-            if spatial_key not in adata.obsm:
-                del adata
-                gc.collect()
-                continue
-            if color_col not in adata.obs:
-                del adata
-                gc.collect()
-                continue
-            coords = np.asarray(adata.obsm[spatial_key][:, :3])
-            labels = adata.obs[color_col].astype(str).to_numpy()
-            axis_values = coords[:, cut_axis]
-            mask = np.abs(axis_values - position) <= half_d
-            if mask.sum() > 0:
-                coords_list.append(coords[mask])
-                labels_list.append(labels[mask])
-            del adata
-            del coords
-            del labels
-            del mask
-            gc.collect()
-        if len(coords_list) == 0:
-            return (None, None, None, None)
-        coords_section = np.vstack(coords_list)
-        labels_section = np.concatenate(labels_list)
-        plot_x = coords_section[:, plot_x_axis]
-        plot_y = coords_section[:, plot_y_axis]
-        return (plot_x, plot_y, labels_section, coords_section)
-
-    def _atlas_reorder_points_by_cluster_size(plot_x, plot_y, labels, label_count_dict=None):
-        labels = np.asarray(labels)
-        if label_count_dict is None:
-            (unique_labels, counts) = np.unique(labels, return_counts=True)
-            label_count_dict = dict(zip(unique_labels, counts))
-        counts_per_point = np.array([label_count_dict.get(lbl, 0) for lbl in labels])
-        order = np.argsort(-counts_per_point, kind='stable')
-        return (plot_x[order], plot_y[order], labels[order], order)
-
-    def _atlas_build_global_cluster_count_dict(section_data_dict):
-        all_labels = []
-        for (_, data) in section_data_dict.items():
-            all_labels.append(data['labels'])
-        all_labels = np.concatenate(all_labels)
-        (unique_labels, counts) = np.unique(all_labels, return_counts=True)
-        label_count_dict = dict(zip(unique_labels, counts))
-        return label_count_dict
-
-    def _atlas_plot_combined_sections_1x3(section_data_dict, section_settings, label_color_map, save_prefix, label_count_dict=None, point_size=2.0, point_alpha=0.9):
-        (fig, axes) = plt.subplots(1, 3, figsize=(15.6, 5.2), facecolor='white')
-        for (ax, sec) in zip(axes, section_settings):
-            key = sec['filename']
-            if key not in section_data_dict:
-                ax.axis('off')
-                continue
-            data = section_data_dict[key]
-            plot_x = data['plot_x']
-            plot_y = data['plot_y']
-            labels = data['labels']
-            (plot_x, plot_y, labels, order) = _atlas_reorder_points_by_cluster_size(plot_x=plot_x, plot_y=plot_y, labels=labels, label_count_dict=label_count_dict)
-            colors = [label_color_map.get(lbl, '#333333') for lbl in labels]
-            ax.scatter(plot_x, plot_y, c=colors, s=point_size, alpha=point_alpha, edgecolors='none', linewidths=0, rasterized=True)
-            if sec['flip_x']:
-                ax.invert_xaxis()
-            if sec['flip_y']:
-                ax.invert_yaxis()
-            ax.set_aspect('equal', adjustable='box')
-            ax.axis('off')
-            ax.text(0.02, 0.98, sec['panel_label'], transform=ax.transAxes, ha='left', va='top', fontsize=18, fontweight='bold', color='black')
-            ax.text(0.5, 1.10, sec['title'], transform=ax.transAxes, ha='center', va='bottom', fontsize=16, fontweight='regular', color='#111111')
-            ax.text(0.5, 1.055, sec['subtitle'], transform=ax.transAxes, ha='center', va='top', fontsize=11, fontweight='regular', color='#555555')
-        plt.subplots_adjust(left=0.02, right=0.98, bottom=0.02, top=0.86, wspace=0.04)
-        return fig
-
-    global_color_map = _atlas_build_global_label_color_map(final_chunk_files, label_col)
-    (coords_3d, labels_3d, colors_3d) = _atlas_collect_3d_points_from_chunks(final_chunk_files, label_col, spatial_key, global_color_map, max_points_per_chunk=max_points_per_chunk, random_seed=0)
-    print(f'Overview: {len(coords_3d):,} displayed cells from {len(final_chunk_files)} atlas chunks')
-    coords_plot = coords_3d.copy()
-    (x_min, x_max) = (coords_plot[:, 0].min(), coords_plot[:, 0].max())
-    (y_min, y_max) = (coords_plot[:, 1].min(), coords_plot[:, 1].max())
-    (z_min, z_max) = (coords_plot[:, 2].min(), coords_plot[:, 2].max())
-    x_range = x_max - x_min
-    y_range = y_max - y_min
-    z_range = z_max - z_min
-    pad_x = 0.04 * x_range
-    pad_y = 0.04 * y_range
-    pad_z = 0.04 * z_range
-    x_min -= pad_x
-    x_max += pad_x
-    y_min -= pad_y
-    y_max += pad_y
-    z_min -= pad_z
-    z_max += pad_z
-    x_range = x_max - x_min
-    y_range = y_max - y_min
-    z_range = z_max - z_min
-    print('x:', x_min, x_max)
-    print('y:', y_min, y_max)
-    print('z:', z_min, z_max)
-    section_settings = [{'plane': 'sagittal', 'position': 3.18, 'label': 'Sagittal\nX = 3.18', 'color': '#0072B2', 'xytext': (1.03, 0.67)}, {'plane': 'horizontal', 'position': 4.7, 'label': 'Horizontal\nY = 4.70', 'color': '#D55E00', 'xytext': (1.03, 0.54)}, {'plane': 'coronal', 'position': 8.6, 'label': 'Coronal\nZ = 8.60', 'color': '#009E73', 'xytext': (1.03, 0.41)}]
-    fig = plt.figure(figsize=(9.2, 7.6))
-    fig.patch.set_facecolor('white')
-    ax = fig.add_subplot(111, projection='3d')
-    ax.set_facecolor('white')
-    _atlas_draw_box_frame(ax, x_min, x_max, y_min, y_max, z_min, z_max, color='#B8B8B8', lw=0.8, alpha=0.35)
-    for sec in section_settings:
-        _atlas_draw_section_plane(ax, plane=sec['plane'], position=sec['position'], x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max, z_min=z_min, z_max=z_max, color=sec['color'], alpha=0.075, lw=1.4)
-    ax.scatter(coords_plot[:, 0], coords_plot[:, 1], coords_plot[:, 2], c=colors_3d, s=1.2, alpha=0.55, edgecolors='none', linewidths=0, depthshade=False, rasterized=True, zorder=10)
-    for sec in section_settings:
-        _atlas_draw_section_plane(ax, plane=sec['plane'], position=sec['position'], x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max, z_min=z_min, z_max=z_max, color=sec['color'], alpha=0.0, lw=1.6)
-    ax.view_init(elev=22, azim=-58)
-    ax.set_xlim(x_min, x_max)
-    ax.set_ylim(y_min, y_max)
-    ax.set_zlim(z_min, z_max)
-    ax.set_box_aspect((x_range, y_range, z_range * 1.1))
+    coords = _coordinates(overview, spatial_key, (0,1,2))
+    if not len(coords):
+        raise ValueError('The atlas overview has no points; increase max_points_per_chunk.')
+    created = ax is None
+    if created:
+        fig = plt.figure(figsize=figsize)
+        ax = fig.add_subplot(111, projection='3d')
+    else:
+        fig = ax.figure
+        if not hasattr(ax, 'get_zlim'):
+            raise ValueError('The overview axis must use projection="3d".')
+    lo, hi = coords.min(0), coords.max(0)
+    pad = np.maximum((hi-lo)*.04, 1e-6)
+    lo, hi = lo-pad, hi+pad
+    bounds = dict(x_min=lo[0],x_max=hi[0],y_min=lo[1],y_max=hi[1],z_min=lo[2],z_max=hi[2])
+    _atlas_draw_box_frame(ax, **bounds)
+    plane_colors = ['#0072B2','#D55E00','#009E73']
+    visible_specs = [(i,s) for i,s in enumerate(specs) if lo[s['axis']] <= s['position'] <= hi[s['axis']]]
+    for i, spec in visible_specs:
+        _atlas_draw_section_plane(ax, spec['plane'],spec['position'],**bounds,color=plane_colors[i%3],alpha=.075,lw=1.4)
+    ax.scatter(*coords.T, c=[colors[x] for x in _label_values(overview.obs[label_key])],
+        s=point_size,alpha=alpha,edgecolors='none',linewidths=0,depthshade=False,rasterized=True,zorder=10)
+    for i, spec in visible_specs:
+        _atlas_draw_section_plane(ax,spec['plane'],spec['position'],**bounds,color=plane_colors[i%3],alpha=0.,lw=1.6)
+    ax.view_init(elev=elevation,azim=azimuth)
+    ax.set(xlim=(lo[0],hi[0]),ylim=(lo[1],hi[1]),zlim=(lo[2],hi[2]))
+    ax.set_box_aspect((hi-lo)*[1,1,1.1])
     fig.canvas.draw()
-    for sec in section_settings:
-        _atlas_annotate_section(ax, plane=sec['plane'], position=sec['position'], label=sec['label'], color=sec['color'], x_min=x_min, x_max=x_max, y_min=y_min, y_max=y_max, z_min=z_min, z_max=z_max, xytext=sec['xytext'])
-    ax.set_axis_off()
-    ax.grid(False)
-    ax.xaxis.set_pane_color((1, 1, 1, 0))
-    ax.yaxis.set_pane_color((1, 1, 1, 0))
-    ax.zaxis.set_pane_color((1, 1, 1, 0))
-    fig.suptitle('Mouse Brain 3D Reconstruction', y=1.02, fontsize=15)
-    ax.text2D(0.035, 0.955, 'a', transform=ax.transAxes, ha='left', va='top', fontsize=18, fontweight='bold', color='black')
-    plt.tight_layout()
-    overview = fig
-    REAL_THICKNESS = thickness
-    section_settings_2d = [{'plane': 'sagittal', 'position': 3.18, 'title': 'Sagittal', 'subtitle': 'X = 3.18', 'filename': 'sagittal_X_3.18', 'flip_x': True, 'flip_y': False, 'panel_label': 'b'}, {'plane': 'horizontal', 'position': 4.7, 'title': 'Horizontal', 'subtitle': 'Y = 4.70', 'filename': 'horizontal_Y_4.70', 'flip_x': False, 'flip_y': True, 'panel_label': 'c'}, {'plane': 'coronal', 'position': 8.6, 'title': 'Coronal', 'subtitle': 'Z = 8.60', 'filename': 'coronal_Z_8.60', 'flip_x': False, 'flip_y': False, 'panel_label': 'd'}]
-    section_data_dict = {}
-    for sec in section_settings_2d:
-        x,y,labels,coords = _atlas_extract_section_points(final_chunk_files,sec['plane'],sec['position'],REAL_THICKNESS,label_col,spatial_key)
-        assert x is not None, sec
-        section_data_dict[sec['filename']] = dict(plot_x=x,plot_y=y,labels=labels,coords=coords)
-        print(f"{sec['title']} {sec['subtitle']}: {len(x):,} cells; thickness {REAL_THICKNESS} mm")
-    counts = _atlas_build_global_cluster_count_dict(section_data_dict)
-    sections = _atlas_plot_combined_sections_1x3(section_data_dict,section_settings_2d,global_color_map,None,label_count_dict=counts,point_size=2.0,point_alpha=.80)
-    return overview, sections
+    for i, spec in visible_specs:
+        label = f"{spec['plane'].title()}\n{'XYZ'[spec['axis']]} = {spec['position']:.2f}"
+        _atlas_annotate_section(ax,spec['plane'],spec['position'],label,plane_colors[i%3],**bounds,xytext=(1.03,.67-.13*i))
+    ax.set_axis_off(); ax.grid(False)
+    for axis in (ax.xaxis,ax.yaxis,ax.zaxis):
+        axis.set_pane_color((1,1,1,0))
+    if title:
+        if created:
+            fig.suptitle(title,y=1.02,fontsize=15)
+        else:
+            ax.set_title(title,fontsize=15,pad=16)
+    if panel_label:
+        ax.text2D(.035,.955,panel_label,transform=ax.transAxes,ha='left',va='top',fontsize=18,fontweight='bold')
+    if created:
+        fig.tight_layout()
+    return fig
 
+
+def _atlas_sections(sections, specs, spatial_key, label_key, colors, *, axes=None,
+                    ncols=None, figsize=None, point_size=2., alpha=.8, titles=None,
+                    panel_labels=None, show_axes=False):
+    import numpy as np
+    fig, flat, created = _axes_grid(len(sections),axes,ncols,figsize or (5.2*len(sections),5.2))
+    all_labels = np.concatenate([_label_values(a.obs[label_key]) for a in sections])
+    names, counts = np.unique(all_labels,return_counts=True)
+    label_counts = dict(zip(names,counts))
+    titles = [s['plane'].title() for s in specs] if titles is None else list(titles)
+    if len(titles) != len(sections) or (panel_labels is not None and len(panel_labels) != len(sections)):
+        raise ValueError('Provide one title/panel label per section.')
+    for i, (ax,item,spec) in enumerate(zip(flat,sections,specs)):
+        labels = _label_values(item.obs[label_key])
+        order = np.argsort([-label_counts[x] for x in labels],kind='stable')
+        limits = _bounds([_coordinates(item,spatial_key,spec['dimensions'])],.05)
+        plot_spatial_panels(item[order], spatial_key=spatial_key,label_key=label_key,palette=colors,
+            dimensions=spec['dimensions'],axes=ax,point_size=point_size,alpha=alpha,
+            invert_x=spec['flip_x'],invert_y=spec['flip_y'],show_axes=show_axes,show_legend=False,
+            xlim=limits[0],ylim=limits[1],scatter_kwargs={'linewidths':0})
+        if not item.n_obs:
+            ax.text(.5,.5,'No cells in section',transform=ax.transAxes,ha='center')
+        if panel_labels:
+            ax.text(.02,.98,panel_labels[i],transform=ax.transAxes,ha='left',va='top',fontsize=18,fontweight='bold')
+        ax.text(.5,1.10,titles[i],transform=ax.transAxes,ha='center',va='bottom',fontsize=16)
+        ax.text(.5,1.055,f"{'XYZ'[spec['axis']]} = {spec['position']:.2f}",transform=ax.transAxes,
+                ha='center',va='top',fontsize=11,color='#555555')
+    if created:
+        fig.subplots_adjust(left=.02,right=.98,bottom=.02,top=.86,wspace=.04,hspace=.4)
+    return fig
+
+
+def plot_atlas_sections(chunk_paths, config=None, *, thickness=.03, max_points_per_chunk=40000,
+                        positions=(3.18,4.70,8.60), planes=('sagittal','horizontal','coronal'),
+                        spatial_key=None, label_key=None, palette='merfish_class',
+                        point_size=2., alpha=.8, overview_point_size=1.2, overview_alpha=.55,
+                        elevation=22, azimuth=-58, random_state=0, flip_x=None, flip_y=None,
+                        axes=None, ncols=None, titles=None, overview_title='Mouse Brain 3D Reconstruction',
+                        panel_labels=None, na_color='#E0E0E0', return_data=False, save=None, dpi=220):
+    """Return (overview, sections) from chunk paths OR coordinate AnnData.
+
+    Anatomical convention: sagittal cuts X and displays Z/Y; horizontal cuts Y
+    and displays X/Z; coronal cuts Z and displays X/Y. positions and thickness
+    use coordinate units. Each file is read once; expression is never loaded.
+    random_state controls only overview sampling. Digital sections use all cells.
+    axes=(three_dimensional_axis, section_axes) embeds the two views. save is a
+    pair of output paths. return_data adds a dict of reusable coordinate AnnData.
+    The historical mouse cuts/colors remain defaults; supply positions/palette
+    for your own data. Empty cuts are displayed explicitly instead of failing.
+    """
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    label_key = label_key or (config.data.label_key if config else 'class')
+    specs = _section_specs(positions,planes,flip_x,flip_y)
+    overview, sections, sources = _prepare_atlas(chunk_paths,spatial_key,label_key,specs,
+                                                thickness,max_points_per_chunk,random_state)
+    colors = resolve_palette(sources,label_key,palette,na_color=na_color)
+    overview_ax, section_axes = (None,None) if axes is None else axes
+    labels = list('abcdefghijklmnopqrstuvwxyz'[:len(specs)+1]) if panel_labels is None else panel_labels
+    if len(labels) != len(specs)+1:
+        raise ValueError('panel_labels must include the overview and every section.')
+    first = _atlas_overview(overview,spatial_key,label_key,colors,specs,ax=overview_ax,
+        point_size=overview_point_size,alpha=overview_alpha,elevation=elevation,azimuth=azimuth,
+        title=overview_title,panel_label=labels[0])
+    second = _atlas_sections(sections,specs,spatial_key,label_key,colors,axes=section_axes,ncols=ncols,
+        point_size=point_size,alpha=alpha,titles=titles,panel_labels=labels[1:])
+    if save is not None:
+        if isinstance(save,(str,Path)) or len(save) != 2:
+            raise ValueError('save must contain overview and section output paths.')
+        for fig,path in zip((first,second),save):
+            _save_figure(fig,path,dpi)
+    result = (first,second)
+    if return_data:
+        result += ({'overview':overview,'sections':sections,'palette':colors},)
+    return result
+
+
+def plot_digital_sections(atlas, config=None, *, positions=(3.18,4.70,8.60), thickness=.05,
+                          point_size=1., planes=('sagittal','horizontal','coronal'),
+                          spatial_key=None, label_key=None, palette='merfish_class',
+                          axes=None, ncols=None, alpha=1., flip_x=None, flip_y=None,
+                          titles=None, show_axes=True, save=None, dpi=220):
+    """Render anatomical cuts from paths or preloaded AnnData with shared colors."""
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    label_key = label_key or (config.data.label_key if config else 'class')
+    specs = _section_specs(positions,planes,flip_x,flip_y)
+    _,sections,sources = _prepare_atlas(atlas,spatial_key,label_key,specs,thickness,0,0)
+    colors = resolve_palette(sources,label_key,palette)
+    fig = _atlas_sections(sections,specs,spatial_key,label_key,colors,axes=axes,ncols=ncols,
+        point_size=point_size,alpha=alpha,titles=titles,show_axes=show_axes)
+    return _save_figure(fig,save,dpi)
+
+
+def plot_atlas_overview(atlas, config=None, *, point_size=.2, max_points=300000,
+                        elevation=15, azimuth=-65, spatial_key=None, label_key=None,
+                        palette='merfish_class', batch_key='batch', observed_label='original',
+                        random_state=42, axes=None, alpha=1., save=None, dpi=220):
+    """Plot observed/completed coordinate data; use one view if batch_key is absent."""
+    spatial_key = spatial_key or (config.data.spatial_key if config else 'spatial')
+    label_key = label_key or (config.data.label_key if config else 'class')
+    atlas = load_atlas_coordinates(atlas,config,spatial_key=spatial_key,label_key=label_key) if not hasattr(atlas,'obs') else atlas
+    items = [atlas]
+    titles = ['Completed atlas']
+    if batch_key in atlas.obs:
+        items.insert(0,atlas[atlas.obs[batch_key].astype(str) == observed_label])
+        titles.insert(0,'Observed sections')
+    colors = resolve_palette(atlas,label_key,palette)
+    if axes is None:
+        import matplotlib.pyplot as plt
+        fig = plt.figure(figsize=(7*len(items),7))
+        axes = [fig.add_subplot(1,len(items),i+1,projection='3d') for i in range(len(items))]
+    fig,flat,_ = _axes_grid(len(items),axes)
+    for item,ax,title in zip(items,flat,titles):
+        sampled,_,_ = _prepare_atlas(item,spatial_key,label_key,[],1.,max_points,random_state)
+        if sampled.n_obs:
+            _atlas_overview(sampled,spatial_key,label_key,colors,[],ax=ax,point_size=point_size,
+                alpha=alpha,elevation=elevation,azimuth=azimuth,title=title,panel_label=None)
+        else:
+            ax.set_title(f'{title}: no cells')
+    return _save_figure(fig,save,dpi)
+
+
+__all__ = [name for name in globals() if name.startswith("plot_")] + ["resolve_palette", "compute_latent_umap", "load_atlas_coordinates"]
