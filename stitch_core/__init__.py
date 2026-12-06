@@ -5,7 +5,7 @@ STITCH is the point-wise gene model; STITCH-n adds neighborhood conditioning.
 """
 from importlib import import_module
 
-__version__ = "0.0.1"
+__version__ = "0.0.2"
 
 _PUBLIC_API = {
     "resolve_palette": (".plotting", "resolve_palette"),

@@ -43,16 +43,16 @@ See the [paper](https://www.biorxiv.org/content/10.64898/2026.06.03.729557v2) fo
 
 ## 📦 Installation
 
-Install the packaged release from [GitHub Releases](https://github.com/WANG-SUI/STITCH/releases/tag/v0.0.1). Start with the [installation guide](docs/INSTALLATION.md) to set up Python 3.10, PyTorch and the matching graph extensions.
+Install the packaged release from [GitHub Releases](https://github.com/WANG-SUI/STITCH/releases/tag/v0.0.2). Start with the [installation guide](docs/INSTALLATION.md) to set up Python 3.10, PyTorch and the matching graph extensions.
 
 After downloading the wheel and installing those dependencies:
 
 ```bash
 # 3D reconstruction
-python -m pip install "./stitch_st-0.0.1-py3-none-any.whl[graph,eval]" "torch-geometric==2.8.0"
+python -m pip install "./stitch_st-0.0.2-py3-none-any.whl[graph,eval]" "torch-geometric==2.8.0"
 
 # Add 2D tissue repair
-python -m pip install "./stitch_st-0.0.1-py3-none-any.whl[image]" "torch==2.5.1" "torchvision==0.20.1"
+python -m pip install "./stitch_st-0.0.2-py3-none-any.whl[image]" "torch==2.5.1" "torchvision==0.20.1"
 ```
 
 Check the installation:
@@ -62,7 +62,7 @@ python -m pip check
 python -c "import stitch_core as stitch; print(stitch.__version__)"
 ```
 
-Import with `import stitch_core as stitch`. Use the [v0.0.1 notebooks](https://github.com/WANG-SUI/STITCH/tree/v0.0.1/demo) with this release; notebooks remain separate from the installed package. See the guide for [Jupyter setup](docs/INSTALLATION.md#5-open-the-tutorials) and [editable source installation](docs/INSTALLATION.md#working-on-the-source).
+Import with `import stitch_core as stitch`. Use the [v0.0.2 notebooks](https://github.com/WANG-SUI/STITCH/tree/v0.0.2/demo) with this release; notebooks remain separate from the installed package. See the guide for [Jupyter setup](docs/INSTALLATION.md#5-open-the-tutorials) and [editable source installation](docs/INSTALLATION.md#working-on-the-source).
 
 <a id="tutorials"></a>
 
@@ -79,8 +79,6 @@ Each notebook walks through data loading, model training, reconstruction and vis
 | Xenium mouse brain | [2D tissue repair](demo/xenium_2d/xenium_2d_repair.ipynb) |
 
 The whole-brain, Xenium and S18 notebooks include saved execution outputs and figures: atlas overview and digital sections, 2D repair and cell-type annotations, and S18 UMAP and spatial annotations. The S36.5 notebook includes reconstruction and annotation plots with hippocampal views. The BRCA notebook includes saved outputs for one held-out midpoint section, with cell-type and DCN expression comparisons. The DLPFC notebook includes saved outputs for 29 virtual sections with a SAGA classification-loss weight of 0.5 and selected spatial annotation panels. The BRCA and DLPFC notebooks also provide cells for plotting their saved results.
-
-To run the latest notebooks on `main`, use the [matching source installation](docs/INSTALLATION.md#working-on-the-source). The packaged v0.0.1 release pairs with the notebooks at its version tag.
 
 <a id="data-availability"></a>
 
