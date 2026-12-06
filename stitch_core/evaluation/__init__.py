@@ -3,6 +3,7 @@
 from importlib import import_module
 
 __all__ = [
+    "evaluate_gap",
     "evaluate_at_real_coordinates",
     "compare_slice_annotations",
     "evaluate_slices",
@@ -12,6 +13,7 @@ __all__ = [
 ]
 
 _LAZY_IMPORTS = {
+    "evaluate_gap": (".reconstruction", "evaluate_gap"),
     "evaluate_at_real_coordinates": (".annotation", "evaluate_at_real_coordinates"),
     "compare_slice_annotations": (".comparison", "compare_slice_annotations"),
     "evaluate_slices": (".reconstruction", "evaluate_slices"),

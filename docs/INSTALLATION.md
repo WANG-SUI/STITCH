@@ -80,3 +80,5 @@ python -m pip install -e ".[graph,eval]" "torch-geometric==2.8.0"
 
 Add `image` for 2D repair. Install notebook tools separately as shown above. When using the development branch, use its accompanying notebooks and source together.
 
+The continuous-gap Drosophila tutorial on `main` uses the matching source installation above, including `evaluate_gap` and `plot_gap_metrics`. Its prepared inputs use `obsm["align_spatial"]` with a graph radius of 17 in those coordinate units.
+

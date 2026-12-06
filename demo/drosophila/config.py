@@ -6,6 +6,8 @@ from stitch_core.configs.experiment import (
 )
 from stitch_core.configs.autoencoder import AutoencoderLossWeights, AutoencoderTrainingConfig
 
+WORK_ROOT = Path(__file__).resolve().parents[2]
+
 ORDERED_SLICES = tuple(f"E8-10_b_S{index:02d}" for index in range(16, 7, -1))
 GAPS = {
     1: (("E8-10_b_S12",), "E8-10_b_S13", "E8-10_b_S11"),
@@ -43,12 +45,11 @@ def make_config(gap_size=None, mode="stitch"):
         names = {time: f"Virtual_{name}" for time, name in zip(times, missing)}
         heldout = ("E8-10_b_S18", *missing)
     # Coordinate conventions have different neighborhood radii.
-    graph_radius = 17. if gap_size is None else 9.
+    graph_radius = 17.
     config = ExperimentConfig(
-        runtime=RuntimeConfig(work_root=Path(__file__).resolve().parents[2] if gap_size is None else Path("."),
-                              device="cuda", seed=42 if gap_size is None else None),
-        data=DataConfig(path=Path("data/fruit_s18/prepared.h5ad" if gap_size is None else "../DATA/E7-9h_cellbin_tdr_v2_moranI_1000.h5ad"),
-                        spatial_key="align_spatial" if gap_size is None else "3d_align_spatial",
+        runtime=RuntimeConfig(work_root=WORK_ROOT, device="cuda", seed=42),
+        data=DataConfig(path=Path("data/fruit_s18/prepared.h5ad" if gap_size is None else f"data/fruit_fig3_gap{gap_size}/prepared.h5ad"),
+                        spatial_key="align_spatial",
                         slice_key="slices", label_key="anno_cell_type", latent_key="GAT_latent"),
         task=SliceTask(source=source, target=target, times=times, heldout=heldout,
                        evaluation_slices=dict(zip(times, missing)),
@@ -56,6 +57,7 @@ def make_config(gap_size=None, mode="stitch"):
         autoencoder=AutoencoderConfig(
             graph_radius=graph_radius, training=AutoencoderTrainingConfig(
                 input_dim=1000, hidden_dims=[128, 128, 128], latent_dim=32, num_heads=4,
+                spatial_key="align_spatial",
                 decoder_hidden_dims=[128, 128, 128] if gap_size is None else None,
                 dropout=.1, lr=8e-4, weight_decay=1e-5, max_epochs=1000,
                 loss_weights=AutoencoderLossWeights(mse=1., cosine=.1))),
@@ -74,9 +76,8 @@ def make_config(gap_size=None, mode="stitch"):
             steps_per_epoch=20, updates_per_batch=1, standardize_latent=False,
             graph_radius=graph_radius, num_samples=3, ode_steps=100, joint_inference=mode == "stitch-n"),
         annotation=AnnotationConfig(
-            enabled=gap_size is None, labels=("anno_cell_type", "anno_tissue"),
-            representation="latent" if gap_size is None else "expression",
-            n_estimators=150 if gap_size is None else 300, min_samples_leaf=4),
+            enabled=True, labels=("anno_cell_type", "anno_tissue"),
+            representation="latent", n_estimators=150, min_samples_leaf=4),
         evaluation=EvaluationConfig(context_slices=tuple(name for name in ORDERED_SLICES if name not in missing)),
         outputs=OutputConfig(
             encoded_data=Path(encoded_path), autoencoder_checkpoint=Path(autoencoder_path),
@@ -86,18 +87,17 @@ def make_config(gap_size=None, mode="stitch"):
             completed_data=Path(completed_path), slice_names=names, time_digits=4,
             coordinate_files={.5: Path("generated_virtural_coords_S18.npy")} if gap_size is None else None),
     )
-    if gap_size is None:
-        run = Path("output/demo_runs_20261202/drosophila") / "s18"
-        config.outputs.encoded_data = run / "encoded.h5ad"
-        config.outputs.autoencoder_checkpoint = run / "autoencoder.pth"
-        config.outputs.structure_checkpoint = run / "structure_flow.pth"
-        config.outputs.gene_checkpoint = run / "gene_flow.pth"
-        config.outputs.coordinate_dir = run / "coordinates"
-        config.outputs.coordinate_files = None
-        config.outputs.generated_dir = run / "generated"
-        config.outputs.completed_data = run / "completed.h5ad"
+    run = (Path("output/demo_runs_20261202/drosophila/s18") if gap_size is None else
+           Path("output/drosophila_continuous_gaps") / f"gap_{gap_size}_{mode}")
+    config.outputs.encoded_data = run / "encoded.h5ad"
+    config.outputs.autoencoder_checkpoint = run / "autoencoder.pth"
+    config.outputs.structure_checkpoint = run / "structure_flow.pth"
+    config.outputs.gene_checkpoint = run / "gene_flow.pth"
+    config.outputs.coordinate_dir = run / "coordinates"
+    config.outputs.coordinate_files = None
+    config.outputs.generated_dir = run / "generated"
+    config.outputs.completed_data = run / "completed.h5ad"
     return config
 
 
 CONFIG = make_config()
-

@@ -219,3 +219,19 @@ def test_atlas_custom_cuts_one_read_empty_sections_and_local_rng(tmp_path,monkey
     plt.close(first);plt.close(second)
 
 
+def test_gap_methods_and_gaps_are_not_hardcoded():
+    import stitch_core.plotting as plotting
+    rows=[];pcc=[]
+    for mode in ['STITCH','Baseline']:
+        for gap in [1,5]:
+            for i in [0,1]:
+                rows.append(dict(Mode=mode,Gap_Size=gap,Slice=str(i),RF_Acc=.7+.01*i,
+                    RF_ARI=.5,RF_NMI=.6,Raw_MSE=.2,Chamfer_Dist=.1,Hausdorff=.3,Hausdorff_95=.2))
+                for metric in ['Cell PCC','Gene PCC']:
+                    pcc.append(dict(Mode=mode,Gap_Size=gap,Space='Gene Raw',Metric=metric,Value=.8+.01*i))
+    before=matplotlib.rcParams.copy()
+    first,second=plotting.plot_gap_metrics(pd.DataFrame(rows),pd.DataFrame(pcc))
+    assert {x.get_label() for x in first.axes[0].containers}=={'STITCH','Baseline'}
+    np.testing.assert_array_equal(first.axes[0].get_xticks(),[1,5])
+    assert matplotlib.rcParams==before
+    plt.close(first);plt.close(second)

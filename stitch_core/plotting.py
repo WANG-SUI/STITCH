@@ -626,15 +626,177 @@ def plot_z_axis_cell_counts(
     return fig
 
 
+MODE_LABELS = {"STITCH": "STITCH", "STITCH-n": "STITCH-n"}
+DEFAULT_PALETTE = {"STITCH": "#57719D", "STITCH-n": "#C68662"}
+
+def _set_plot_theme():
+    import seaborn as sns
+
+    sns.set_theme(
+        style="ticks",
+        context="paper",
+        font_scale=1.4,
+        rc={
+            "font.family": "sans-serif",
+            "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+            "pdf.fonttype": 42,
+            "ps.fonttype": 42,
+            "axes.linewidth": 1.3,
+        },
+    )
 
 
+def _mode_order(values):
+    values = list(dict.fromkeys(values))
+    preferred = [x for x in ['STITCH','STITCH-n','stitch','stitch-n'] if x in values]
+    return preferred + [x for x in values if x not in preferred]
 
 
+def _plot_classification_metric_panels(metrics, output_dir, palette=None, *, axes=None, y_limits=None, title=None):
+    """Plot RF accuracy, ARI, and NMI across cross-validation gap sizes."""
+
+    import numpy as np
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    from matplotlib.ticker import FormatStrFormatter, MaxNLocator
+
+    _set_plot_theme()
+    palette = palette or DEFAULT_PALETTE
+    df_plot = metrics.copy()
+    if "Slice" in df_plot.columns:
+        df_plot = df_plot[df_plot["Slice"].astype(str) != "All_Virtual_3D"]
+    df_plot = df_plot.dropna(subset=["Gap_Size", "Mode", "RF_Acc", "RF_ARI", "RF_NMI"])
+    df_plot["Gap_Size"] = df_plot["Gap_Size"].astype(int)
+
+    panels = [
+        ("RF_Acc", "Cell type accuracy", "classification_accuracy"),
+        ("RF_ARI", "Cell type ARI", "classification_ari"),
+        ("RF_NMI", "Cell type NMI", "classification_nmi"),
+    ]
+    mode_order = _mode_order(df_plot["Mode"])
+    offsets = dict(zip(mode_order, np.linspace(-.045,.045,len(mode_order)) if len(mode_order)>1 else [0.]))
+    saved = {}
+    embedded = axes is not None
+
+    for panel_index, (metric, ylabel, filename_prefix) in enumerate(panels):
+        if embedded:
+            ax = axes[panel_index]
+            fig = ax.figure
+        else:
+            fig, ax = plt.subplots(figsize=(5.2, 4.5))
+        summary = (
+            df_plot.groupby(["Gap_Size", "Mode"])[metric]
+            .agg(["mean", "std", "count"])
+            .reset_index()
+        )
+        summary["se"] = (summary["std"] / np.sqrt(summary["count"])).fillna(0)
+
+        for mode in mode_order:
+            sub = summary[summary["Mode"] == mode].sort_values("Gap_Size")
+            if sub.empty:
+                continue
+            ax.errorbar(
+                sub["Gap_Size"].to_numpy(dtype=float) + offsets.get(mode, 0.0),
+                sub["mean"].to_numpy(),
+                yerr=sub["se"].to_numpy(),
+                label=MODE_LABELS.get(mode, mode),
+                color=palette[mode],
+                marker="o",
+                markersize=8.5,
+                linewidth=2.6,
+                elinewidth=1.5,
+                capsize=4,
+                capthick=1.4,
+                linestyle="-",
+            )
+
+        ymin = summary["mean"].sub(summary["se"]).min()
+        ymax = summary["mean"].add(summary["se"]).max()
+        margin = 0.12 * (ymax - ymin + 1e-6)
+        ax.set_ylim(ymin - margin, ymax + margin)
+        if y_limits is not None:
+            ax.set_ylim(y_limits[metric])
+        if title is not None:
+            ax.set_title(title, fontsize=16, pad=12)
+        ax.set_ylabel(ylabel, fontsize=18)
+        ax.set_xticks(sorted(df_plot['Gap_Size'].unique()))
+        ax.tick_params(axis="both", labelsize=16, width=1.3, length=5)
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=6))
+        ax.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
+        ax.grid(False)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_linewidth(1.3)
+        ax.spines["bottom"].set_linewidth(1.3)
+
+    return saved
 
 
+def _plot_raw_benchmark_summary(pcc_values, metrics, output_dir, palette=None, *, axes=None):
+    """Figure 3's full-gene expression and geometry panels; methods may be added later."""
+    import pandas as pd
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+
+    _set_plot_theme()
+    palette = palette or DEFAULT_PALETTE
+    order = list(dict.fromkeys(metrics["Mode"]))
+    fig, flat, created = _axes_grid(6, axes, ncols=3, figsize=(13,7))
+    axes = flat.reshape(2,3)
+    for ax, metric in zip((axes[0, 1], axes[0, 2]), ("Gene PCC", "Cell PCC")):
+        data = pcc_values[(pcc_values["Space"] == "Gene Raw") & (pcc_values["Metric"] == metric)]
+        sns.boxplot(data=data, x="Gap_Size", y="Value", hue="Mode", hue_order=order,
+                    palette=palette, showfliers=False, ax=ax)
+        ax.set_ylabel(metric + " (all input genes)")
+    for ax, column, label in [(axes[0, 0], "Raw_MSE", "MSE"),
+                              (axes[1, 0], "Chamfer_Dist", "Chamfer distance"),
+                              (axes[1, 1], "Hausdorff", "Hausdorff distance"),
+                              (axes[1, 2], "Hausdorff_95", "HD95")]:
+        sns.barplot(data=metrics, x="Gap_Size", y=column, hue="Mode", hue_order=order,
+                    palette=palette, ax=ax)
+        ax.set_ylabel(label)
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    for ax in axes.flat:
+        ax.set_xlabel("Gap size")
+        if ax.get_legend() is not None:
+            ax.get_legend().remove()
+    fig.legend(handles, labels, loc="upper center", ncol=len(order), frameon=False)
+    sns.despine()
+    if created:
+        fig.tight_layout(rect=[0, 0, 1, .95])
+    return fig
 
 
+def plot_gap_metrics(metrics, pcc_values, *, palette=None, axes=None, raw_axes=None,
+                     save=None, dpi=220):
+    """Return annotation-metric and expression/geometry figures for continuous gaps.
 
+    Classification error bars are between-slice standard errors; PCC boxes use
+    individual cell/gene correlations in the raw input expression space.
+    """
+    import matplotlib.pyplot as plt
+    order = _mode_order(metrics['Mode'])
+    if palette is None:
+        palette = _panel_colors(order)
+        palette.update({k:v for k,v in DEFAULT_PALETTE.items() if k in order})
+    else:
+        palette = _panel_colors(order, palette)
+    with plt.rc_context():
+        _set_plot_theme()
+        fig, axes, created = _axes_grid(3, axes, figsize=(15,4.5))
+        _plot_classification_metric_panels(metrics,None,palette,axes=axes)
+        for ax in axes:
+            ax.set_xlabel("Gap size")
+        if created:
+            fig.tight_layout()
+        _legend(fig, palette, columns=len(palette), adjust=created)
+        raw = _plot_raw_benchmark_summary(pcc_values,metrics,None,palette,axes=raw_axes)
+    if save is not None:
+        if isinstance(save,(str,Path)) or len(save) != 2:
+            raise ValueError('save must contain classification and expression/geometry paths.')
+        for figure,path in zip((fig,raw),save):
+            _save_figure(figure,path,dpi)
+    return fig, raw
 
 
 def _atlas_draw_box_frame(ax, x_min, x_max, y_min, y_max, z_min, z_max, color='#B8B8B8', lw=0.8, alpha=0.35):
