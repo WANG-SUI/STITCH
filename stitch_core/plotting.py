@@ -788,8 +788,8 @@ def plot_gap_metrics(metrics, pcc_values, *, palette=None, axes=None, raw_axes=N
         for ax in axes:
             ax.set_xlabel("Gap size")
         if created:
-            fig.tight_layout()
-        _legend(fig, palette, columns=len(palette), adjust=created)
+            fig.tight_layout(rect=(0, 0, 1, .90))
+        _legend(fig, palette, columns=len(palette), loc="upper center", fontsize=12)
         raw = _plot_raw_benchmark_summary(pcc_values,metrics,None,palette,axes=raw_axes)
     if save is not None:
         if isinstance(save,(str,Path)) or len(save) != 2:
